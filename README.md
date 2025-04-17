@@ -49,155 +49,18 @@ result = records.mongory
 puts result
 ```
 
-# This adds an `$or` condition across multiple subqueries.
+This adds an `$or` condition across multiple subqueries.
 
-## Supported Operators
+## 📚 Documentation
 
-| Category     | Operators                           |
-|--------------|-------------------------------------|
-| Comparison   | `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` |
-| Set          | `$in`, `$nin`                       |
-| Boolean      | `$and`, `$or`, `$not`               |
-| Pattern      | `$regex`                            |
-| Presence     | `$exists`, `$present`               |
-| Nested Match | `$elemMatch`, `$every`                      |
+Mongory is modular and extensible. Explore the following sections for advanced usage:
 
-Mongory extension:
-- `$present` - checks if the record is not empty or false, nil
-- `$every` – checks that all elements in an array match the condition
-
-Operators can be chained from symbols:
-
-```ruby
-{ :age.gte => 18, :status.in => %w[active archived] }
-```
-
-> Note: Symbol operator snippets (like `:age.gt`) are opt-in and enabled via:
->
-> ```ruby
-> Mongory.enable_symbol_snippets!
-> ```
-
-## Advanced: Custom Matchers
-
-Mongory allows you to register your own matchers using `Mongory::Matchers.register`.
-
-Here's an example matcher that filters records based on their class:
-
-```ruby
-class ClassInMatcher < Mongory::Matchers::AbstractMatcher
-  def match(subject)
-    @condition.any? { |klass| subject.is_a?(klass) }
-  end
-
-  def check_validity!
-    raise TypeError, '$classIn needs an array.' unless @condition.is_a?(Array)
-    @condition.each do |klass|
-      raise TypeError, '$classIn needs an array of class.' unless klass.is_a?(Class)
-    end
-  end
-end
-
-Mongory::Matchers.register(:class_in, '$classIn', ClassInMatcher)
-
-[{a: 1}].mongory.where(:a.class_in => [Integer]).first
-# => { a: 1 }
-```
-
-You can define any matcher behavior and attach it to a `$operator` of your choice.
-Matchers can be composed, validated, and traced just like built-in ones.
-
-## Query API Reference
-### Registering Models
-
-To allow calling `.mongory` on collections, use `register`:
-
-```ruby
-Mongory.register(Array)
-Mongory.register(ActiveRecord::Relation)
-User.where(status: 'active').mongory.where(:age.gte => 18, :name.regex => "^S.+")
-```
-
-This injects a `.mongory` method via an internal extension module.
-
-- `.where(cond)` → adds `$and` condition
-- `.or(*conds)` → adds `$or` conditions
-- `.not(cond)` → wraps condition in `$not`
-- `.asc(*keys)` / `.desc(*keys)` → sorts results
-- `.limit(n)` → restricts result size
-- `.pluck(:field1, :field2)` → extract fields from each record
-
-Internally, the query is compiled into a matcher tree using the `QueryMatcher` and `ConditionConverter`.
-
-## Extending Mongory
-
-Mongory is designed for extensibility. You can customize:
-
-- **Value conversion**: via `mc.data_converter.register`
-- **Key parsing rules**: via `mc.condition_converter.key_converter.register`
-- **Match operators**: via `Matchers.register`
-- **Query entrypoints**: via `Mongory.register(SomeClass)`
-
-See the examples above for details.
-
-## Configuration
-
-You can configure custom conversion rules for keys or values:
-
-```ruby
-Mongory.configure do |mc|
-  # Can use symbol to determine which method to use on convert
-  mc.data_converter.configure do |dc|
-    dc.register(MyDateLikeObject, :attributes_with_string_key)
-  end
-
-  # Or can give a block to define how to convert
-  mc.condition_converter.key_converter.configure do |kc|
-    # Key converter expected to provide a method or block that receive one parameter to construct key value pair
-    kc.register(MyOperatorKey) { |value| { transformed_key => value } }
-  end
-
-  # Also support recursively convert
-  mc.condition_converter.value_converter.configure do |vc|
-    vc.register(MyEnumerable) { map { |v| vc.convert(v) } }
-  end
-end
-```
-
-This configuration is frozen after `configure` is called.
-
-## Debugging
-
-Enable match trace to inspect evaluation flow:
-
-```ruby
-Mongory.debugger.enable
-
-records.mongory
-  .where(:age => 18)
-  .to_a
-
-Mongory.debugger.disable
-```
-
-Matcher output will be indented with visual feedback.
-
-You can also render the matcher tree structure:
-
-```ruby
-query = records.mongory.where(:age => 18)
-query.explain
-```
-
-## Architecture Overview
-
-Mongory-rb is built from modular components:
-
-- **QueryBuilder**: chainable query API
-- **ConditionConverter**: transforms flat conditions into matcher trees
-- **Converters**: normalize keys and values
-- **Matchers**: perform evaluation per operator
-- **Debugger**: optional trace during matching
+- [Supported Operators](docs/operators.md)
+- [Custom Matchers](docs/custom_matchers.md)
+- [Query API Reference](docs/query_api.md)
+- [Configuration](docs/configuration.md)
+- [Debugging Tools](docs/debugging.md)
+- [Architecture Overview](docs/architecture.md)
 
 ## Development
 
