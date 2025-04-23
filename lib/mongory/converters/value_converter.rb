@@ -22,28 +22,34 @@ module Mongory
       # @return [void]
       def initialize
         super
+        data_convert = Mongory.data_converter.to_proc
         @fallback = Proc.new do
-          Mongory.data_converter.convert(self)
+          data_convert.call(self)
         end
       end
-
-      alias_method :super_convert, :convert
 
       # Converts a value into its standardized form based on its type.
       # Handles arrays, hashes, regex, and basic types.
       #
       # @param target [Object] the value to convert
       # @return [Object] the converted value
-      def convert(target)
-        case target
-        when String, Integer, Regexp
-          target
-        when Array
-          target.map { |x| convert(x) }
-        when Hash
-          condition_converter.convert(target)
-        else
-          super_convert(target)
+      def to_proc
+        return @to_proc if defined?(@to_proc)
+
+        super_proc = super
+        condition_convert = nil
+        @to_proc = Proc.new do |target|
+          case target
+          when String, Integer, Regexp
+            target
+          when Array
+            target.map { |x| @to_proc.call(x) }
+          when Hash
+            condition_convert ||= condition_converter.to_proc
+            condition_convert.call(target)
+          else
+            super_proc.call(target, NOTHING)
+          end
         end
       end
 

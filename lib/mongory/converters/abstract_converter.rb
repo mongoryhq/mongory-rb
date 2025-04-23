@@ -43,12 +43,18 @@ module Mongory
       # @param other [Object] optional secondary value
       # @return [Object] converted result
       def convert(target, other = NOTHING)
-        convert_strategy = @convert_strategy_map[target.class] ||= find_strategy(target)
+        to_proc.call(target, other)
+      end
 
-        if other == NOTHING
-          target.instance_exec(&convert_strategy)
-        else
-          target.instance_exec(other, &convert_strategy)
+      def to_proc
+        Proc.new do |target, other = NOTHING|
+          convert_strategy = @convert_strategy_map[target.class] ||= find_strategy(target)
+
+          if other == NOTHING
+            target.instance_exec(&convert_strategy)
+          else
+            target.instance_exec(other, &convert_strategy)
+          end
         end
       end
 

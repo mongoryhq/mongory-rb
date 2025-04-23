@@ -8,11 +8,9 @@ Mongory.register(Array)
 Mongory.enable_symbol_snippets!
 
 def gc_handler
-  # GC.disable
   before = GC.stat
   yield
   after = GC.stat
-  # GC.enable
 
   created = after[:total_allocated_objects] - before[:total_allocated_objects]
   freed   = after[:total_freed_objects] - before[:total_freed_objects]

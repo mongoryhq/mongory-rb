@@ -81,7 +81,7 @@ module Mongory
         super_proc = super
         field = @field
         need_convert = @context.need_convert
-        data_converter = Mongory.data_converter
+        data_convert = Mongory.data_converter.to_proc
 
         Proc.new do |record|
           sub_record =
@@ -100,7 +100,7 @@ module Mongory
               record[field]
             end
 
-          sub_record = data_converter.convert(sub_record) if need_convert
+          sub_record = data_convert.call(sub_record) if need_convert
           super_proc.call(sub_record)
         end
       end

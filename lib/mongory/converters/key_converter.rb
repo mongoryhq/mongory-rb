@@ -38,8 +38,6 @@ module Mongory
         @fallback = ->(x) { { self => x } }
       end
 
-      alias_method :super_convert, :convert
-
       # Converts a key into its normalized form based on its type.
       # Handles strings, symbols, and QueryOperator instances.
       # Falls back to parent converter for other types.
@@ -47,17 +45,22 @@ module Mongory
       # @param target [Object] the key to convert
       # @param other [Object] the value associated with the key
       # @return [Hash] the converted key-value pair
-      def convert(target, other)
-        case target
-        when String
-          convert_string_key(target, other)
-        when Symbol
-          convert_string_key(target.to_s, other)
-        when QueryOperator
-          # Handle special case for QueryOperator
-          convert_string_key(*target.__expr_part__(other).first)
-        else
-          super_convert(target, other)
+      def to_proc
+        return @to_proc if defined?(@to_proc)
+
+        super_proc = super
+        @to_proc = Proc.new do |target, other|
+          case target
+          when String
+            convert_string_key(target, other)
+          when Symbol
+            convert_string_key(target.to_s, other)
+          when QueryOperator
+            # Handle special case for QueryOperator
+            convert_string_key(*target.__expr_part__(other).first)
+          else
+            super_proc.call(target, other)
+          end
         end
       end
 

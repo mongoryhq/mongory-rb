@@ -20,14 +20,22 @@ module Mongory
       #
       # @param condition [Hash] the flat condition hash to convert
       # @return [Hash] the transformed nested condition
-      def convert(condition)
-        result = {}
-        condition.each_pair do |k, v|
-          converted_value = value_converter.convert(v)
-          converted_pair = key_converter.convert(k, converted_value)
-          result.merge!(converted_pair, &deep_merge_block)
+      def to_proc
+        return @to_proc if defined?(@to_proc)
+
+        value_convert = nil
+        key_convert = key_converter.to_proc
+
+        @to_proc = Proc.new do |condition|
+          result = {}
+          condition.each_pair do |k, v|
+            value_convert ||= value_converter.to_proc
+            converted_value = value_convert.call(v)
+            converted_pair = key_convert.call(k, converted_value)
+            result.merge!(converted_pair, &deep_merge_block)
+          end
+          result
         end
-        result
       end
 
       # Provides a block that merges values for overlapping keys in a deep way.

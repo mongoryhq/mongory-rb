@@ -47,10 +47,10 @@ module Mongory
     def raw_proc
       super_proc = super
       need_convert = @context.need_convert
-      data_converter = Mongory.data_converter
+      data_convert = Mongory.data_converter.to_proc
 
       Proc.new do |record|
-        record = data_converter.convert(record) if need_convert
+        record = data_convert.call(record) if need_convert
         super_proc.call(record)
       rescue StandardError
         false
