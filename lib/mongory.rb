@@ -102,6 +102,9 @@ module Mongory
     Matchers.enable_symbol_snippets!
   end
 
+  def self.eq_ruby(a,b)
+    a == b
+  end
   # Adds a `#mongory` method to the target class via inclusion.
   #
   # Typically used internally by `Mongory.register(...)`.
@@ -114,3 +117,5 @@ module Mongory
     end
   end
 end
+
+require_relative '../ext/mongory_ext/mongory_ext'

@@ -10,3 +10,8 @@
 # rspec failure tracking
 .rspec_status
 /pre_release/
+# native extension build artifacts
+/ext/mongory_ext/*.o
+/ext/mongory_ext/*.so
+/ext/mongory_ext/Makefile
+.vscode

@@ -28,9 +28,11 @@ Gem::Specification.new do |spec|
         f.start_with?(*%w(bin/ test/ spec/ features/ .git .github appveyor Gemfile))
     end
   end
+  spec.extensions = ['ext/mongory_ext/extconf.rb']
   spec.bindir = 'exe'
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ['lib']
+  
 
   # Uncomment to register a new dependency of your gem
   # spec.add_dependency 'example-gem', '~> 1.0'
