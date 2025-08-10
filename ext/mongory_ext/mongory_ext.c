@@ -18,16 +18,33 @@ static VALUE cMongoryMatcher;
 // Error classes
 static VALUE eMongoryError;
 static VALUE eMongoryTypeError;
-
+typedef struct mongory_value_list mongory_value_list;
 // Matcher wrapper structure
 typedef struct {
   mongory_matcher *matcher;
+  mongory_value_list *value_list;
   mongory_memory_pool *pool;
 } ruby_mongory_matcher_t;
 
 /**
  * Ruby GC management functions
  */
+typedef struct mongory_value_node {
+  mongory_value value;
+  struct mongory_value_node *next;
+} mongory_value_node;
+
+struct mongory_value_list {
+  mongory_value_node *head;
+  mongory_value_node *current;
+};
+
+static mongory_value_list *ruby_mongory_value_list_new(mongory_memory_pool *pool) {
+  mongory_value_list *list = pool->alloc(pool->ctx, sizeof(mongory_value_list));
+  list->head = NULL;
+  list->current = NULL;
+  return list;
+}
 
 static void ruby_mongory_matcher_free(void *ptr) {
   ruby_mongory_matcher_t *wrapper = (ruby_mongory_matcher_t *)ptr;
