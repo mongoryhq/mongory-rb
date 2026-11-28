@@ -120,3 +120,30 @@ jobs:
       run: bundle exec rake build_all
     - name: Run the default task
       run: bundle exec rake
+
+  coverage:
+    runs-on: ubuntu-latest
+    name: Coverage Gate (Ruby 3.4)
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+    - name: Checkout mongory-spec
+      uses: actions/checkout@v4
+      with:
+        repository: mongoryhq/mongory-spec
+        ref: v0.3.0
+        path: mongory-spec
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.4'
+        bundler: '2.5.6'
+        bundler-cache: true
+    - name: Build native extension (mongory-core)
+      run: bundle exec rake build_all
+    - name: Run Ruby coverage gate (>= 85%)
+      env:
+        MONGORY_SPEC_DIR: ${{ github.workspace }}/mongory-spec
+        MIN_LINE_COVERAGE: '85'
+      run: bundle exec ruby script/coverage.rb
