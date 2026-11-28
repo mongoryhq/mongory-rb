@@ -37,6 +37,23 @@ module MongoryCoverageReporter
                                     bp: pct(counts[:hit_b], counts[:tot_b])))
   end
 
+  def self.write_lcov(result, lib_root, out_path)
+    return if out_path.nil? || out_path.empty?
+
+    repo_root = File.expand_path('..', lib_root)
+    File.open(out_path, 'w') do |io|
+      result.select { |path, _| path.start_with?(lib_root) }.sort.each do |file, data|
+        write_lcov_record(io, file.sub("#{repo_root}/", ''), data[:lines])
+      end
+    end
+  end
+
+  def self.write_lcov_record(io, rel_path, lines)
+    io.puts("SF:#{rel_path}")
+    lines.each_with_index { |hits, idx| io.puts("DA:#{idx + 1},#{hits}") unless hits.nil? }
+    io.puts('end_of_record')
+  end
+
   def self.enforce_threshold!(totals)
     min_line = Float(ENV.fetch('MIN_LINE_COVERAGE', '0'))
     return if min_line <= 0 || totals[:tot_l].zero?
@@ -56,7 +73,10 @@ at_exit do
   status = $ERROR_INFO
   next if status.is_a?(SystemExit) && !status.success?
 
-  totals = MongoryCoverageReporter.summarize(Coverage.result, File.expand_path('../lib', __dir__))
+  result = Coverage.result
+  lib_root = File.expand_path('../lib', __dir__)
+  totals = MongoryCoverageReporter.summarize(result, lib_root)
+  MongoryCoverageReporter.write_lcov(result, lib_root, ENV.fetch('LCOV_OUT', nil))
   MongoryCoverageReporter.enforce_threshold!(totals)
 end
 
