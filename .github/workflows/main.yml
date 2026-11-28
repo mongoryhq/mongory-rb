@@ -142,8 +142,8 @@ jobs:
         bundler-cache: true
     - name: Build native extension (mongory-core)
       run: bundle exec rake build_all
-    - name: Run Ruby coverage gate (>= 85%)
+    - name: Run Ruby coverage gate (>= 95%)
       env:
         MONGORY_SPEC_DIR: ${{ github.workspace }}/mongory-spec
-        MIN_LINE_COVERAGE: '85'
+        MIN_LINE_COVERAGE: '95'
       run: bundle exec ruby script/coverage.rb
