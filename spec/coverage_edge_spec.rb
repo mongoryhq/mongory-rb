@@ -30,6 +30,8 @@ RSpec.describe 'Mongory edge coverage' do
 
       ctx_qb = qb.with_context(tenant: 'acme')
       expect(ctx_qb.pluck(:name)).to eq(%w(Alice))
+      expect(ctx_qb.instance_variable_get(:@context).config).to include(tenant: 'acme')
+      expect(qb.instance_variable_get(:@context).config).not_to have_key(:tenant)
     end
   end
 
