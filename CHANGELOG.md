@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **`null` means explicit `nil` or a missing key (`mongory-spec v0.5.0`)**: `{ a: { '$eq' => nil } }` and `{ a: { '$in' => [nil] } }` now match a missing key, like `{ a: nil }`. `{ a: { '$ne' => nil } }` and `$nin` with `nil` no longer match a missing key, and on a path through an array they fail when any element lacks the key.
+- **Missing parents**: a nested field whose parent is missing or not a Hash now counts as missing for every operator (for example `{ 'profile.address' => { '$present' => false } }` matches `{}`).
+- Synced the `ext/mongory_ext/mongory-core` submodule to the null-semantics change.
+
+### Docs
+- README links the full [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md) page.
+
 ## [2.1.1] - 2026-11-25
 
 ### Performance

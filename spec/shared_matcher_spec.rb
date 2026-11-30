@@ -298,7 +298,7 @@ RSpec.shared_examples 'matcher behavior' do
       it { is_expected.to be_match(DummyModel.new({ profile: {} })) }
       it { is_expected.not_to be_match({ profile: { address: { key: anything } } }) }
       it { is_expected.not_to be_match(DummyModel.new({ profile: { address: { key: anything } } })) }
-      it { is_expected.not_to be_match({}) }
+      it { is_expected.to be_match({}) }
       it { is_expected.not_to be_match(nil) }
     end
   end
