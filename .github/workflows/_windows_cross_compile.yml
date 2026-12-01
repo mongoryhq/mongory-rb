@@ -119,3 +119,36 @@ jobs:
           path: "*.gem"
           if-no-files-found: error
           retention-days: 1
+
+  smoke-test-gem:
+    name: Clean-room smoke test gem RB ${{ matrix.ruby }}
+    needs: build-gem
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ${{ fromJson(inputs.rubies) }}
+    runs-on: windows-latest
+    steps:
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler: none
+          bundler-cache: false
+
+      - name: Download built gem
+        uses: actions/download-artifact@v4
+        with:
+          name: gem-${{ inputs.platform }}
+          path: ./gem-dist
+
+      - name: Install and smoke test gem
+        shell: bash
+        run: |
+          set -euo pipefail
+          gem install --local --no-document ./gem-dist/*.gem
+          ruby -rmongory -e '
+            m = Mongory.compile(age: { "$gte" => 18 }, tags: { "$in" => ["ruby", "c"] })
+            raise "smoke1" unless m.match?(age: 20, tags: ["ruby"])
+            raise "smoke2" if m.match?(age: 15, tags: ["ruby"])
+            puts "OK #{RUBY_VERSION} #{RUBY_PLATFORM} #{Mongory::VERSION}"
+          '

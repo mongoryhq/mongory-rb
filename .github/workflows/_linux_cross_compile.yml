@@ -210,3 +210,56 @@ jobs:
           path: "*.gem"
           if-no-files-found: error
           retention-days: 1
+
+  smoke-test-gem:
+    name: Clean-room smoke test gem
+    needs: build-gem
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - name: Download built gem
+        uses: actions/download-artifact@v4
+        with:
+          name: gem-${{ inputs.platform }}
+          path: ./gem-dist
+
+      - name: Smoke test gem in clean Docker containers (glibc)
+        if: inputs.libc == 'glibc'
+        run: |
+          set -euo pipefail
+          for tag in 2.6-slim-bullseye 3.4-slim-bookworm 4.0-slim; do
+            echo "=== Smoke test ${{ inputs.platform }} on ruby:$tag ==="
+            docker run --rm -v "${{ github.workspace }}/gem-dist:/gem:ro" "ruby:$tag" sh -ceu '
+              if command -v gcc >/dev/null 2>&1; then
+                echo "ERROR: gcc unexpectedly present" >&2
+                exit 1
+              fi
+              gem install --local --no-document /gem/*.gem
+              ruby -rmongory -e '\''
+                m = Mongory.compile(age: { "$gte" => 18 }, tags: { "$in" => ["ruby", "c"] })
+                raise "smoke1" unless m.match?(age: 20, tags: ["ruby"])
+                raise "smoke2" if m.match?(age: 15, tags: ["ruby"])
+                puts "OK #{RUBY_VERSION} #{RUBY_PLATFORM} #{Mongory::VERSION}"
+              '\''
+            '
+          done
+
+      - name: Smoke test gem in clean Docker containers (musl)
+        if: inputs.libc == 'musl'
+        run: |
+          set -euo pipefail
+          for tag in 2.6-alpine 3.4-alpine 4.0-alpine; do
+            echo "=== Smoke test ${{ inputs.platform }} on ruby:$tag ==="
+            docker run --rm -v "${{ github.workspace }}/gem-dist:/gem:ro" "ruby:$tag" sh -ceu '
+              if command -v gcc >/dev/null 2>&1; then
+                echo "ERROR: gcc unexpectedly present" >&2
+                exit 1
+              fi
+              gem install --local --no-document /gem/*.gem
+              ruby -rmongory -e '\''
+                m = Mongory.compile(age: { "$gte" => 18 }, tags: { "$in" => ["ruby", "c"] })
+                raise "smoke1" unless m.match?(age: 20, tags: ["ruby"])
+                raise "smoke2" if m.match?(age: 15, tags: ["ruby"])
+                puts "OK #{RUBY_VERSION} #{RUBY_PLATFORM} #{Mongory::VERSION}"
+              '\''
+            '
+          done
