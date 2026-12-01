@@ -131,20 +131,20 @@ module Mongory
         existing = Matchers.lookup(operator) || (Matchers.builtin?(operator) ? 'built-in' : nil)
         warn "Duplicate operator registration: #{operator} (#{existing} vs #{klass})" if existing
 
-        return if operator.is_a?(String) && operator.match?(/^\$[a-z]+([A-Z][a-z]+)*$/)
+        return if operator.is_a?(String) && operator.match?(/\A\$[a-z]+([A-Z][a-z]+)*\z/)
 
-        raise Mongory::TypeError, "Operator must match /^\$[a-z]+([A-Z][a-z]*)*$/, but got #{operator.inspect}"
+        raise Mongory::TypeError, "Operator must match /\\A\\$[a-z]+([A-Z][a-z]*)*\\z/, but got #{operator.inspect}"
       end
 
-      # Validates the matcher class to ensure it is a subclass of AbstractMatcher.
+      # Validates the matcher class to ensure it is a named subclass of AbstractMatcher.
       #
       # @param klass [Class]
       # @return [void]
       # @raise [Mongory::TypeError] if class is not valid
       def self.validate_class(klass)
-        return if klass.is_a?(Class) && klass < AbstractMatcher
+        return if klass.is_a?(Class) && klass < AbstractMatcher && !klass.name.nil? && !klass.name.empty?
 
-        raise Mongory::TypeError, "Matcher class must be a subclass of AbstractMatcher, but got #{klass}"
+        raise Mongory::TypeError, "Matcher class must be a named subclass of AbstractMatcher, but got #{klass}"
       end
 
       # Validates the method symbol to ensure it is a valid lowercase underscore symbol (e.g., :gt, :not_match).
@@ -153,9 +153,9 @@ module Mongory
       # @return [void]
       # @raise [Mongory::TypeError] if symbol format is invalid
       def self.validate_method(method_sym)
-        return if method_sym.is_a?(Symbol) && method_sym.match?(/^([a-z]+_)*[a-z]+$/)
+        return if method_sym.is_a?(Symbol) && method_sym.match?(/\A([a-z]+_)*[a-z]+\z/)
 
-        raise Mongory::TypeError, "Method symbol must match /^([a-z]+_)*[a-z]+$/, but got #{method_sym.inspect}"
+        raise Mongory::TypeError, "Method symbol must match /\\A([a-z]+_)*[a-z]+\\z/, but got #{method_sym.inspect}"
       end
     end
   end

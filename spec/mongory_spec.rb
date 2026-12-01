@@ -39,6 +39,28 @@ RSpec.describe Mongory do
         Mongory::Matchers::Validator.validate_operator('$eq', dummy_matcher)
       end.to output(/Duplicate operator registration: \$eq/).to_stderr
     end
+
+    it 'rejects anonymous custom matcher classes and multiline operator or method names' do
+      anon_matcher = Class.new(Mongory::Matchers::AbstractMatcher)
+      expect { Mongory::Matchers::Validator.validate_class(anon_matcher) }.to raise_error(Mongory::TypeError)
+      expect { Mongory::Matchers::Validator.validate_operator("$foo\nbar") }.to raise_error(Mongory::TypeError)
+      expect { Mongory::Matchers::Validator.validate_method(:"foo\nbar") }.to raise_error(Mongory::TypeError)
+    end
+
+    it 'converts nested hashes without raising FrozenError after Mongory.configure' do
+      require 'open3'
+      require 'rbconfig'
+
+      lib_dir = File.expand_path('../lib', __dir__)
+      script = <<~RUBY
+        require 'mongory'
+        Mongory.configure {}
+        matcher = Mongory::Matcher.new(a: { b: 1 })
+        raise 'expected match' unless matcher.match?(a: { b: 1 })
+      RUBY
+      _stdout, stderr, status = Open3.capture3(RbConfig.ruby, '-I', lib_dir, '-e', script)
+      expect(status.success?).to be(true), "subprocess failed: #{stderr}"
+    end
   end
 
   describe 'C extension load verification' do

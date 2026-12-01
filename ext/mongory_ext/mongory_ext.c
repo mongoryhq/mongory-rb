@@ -28,23 +28,32 @@ rb_mongory_memory_pool_t *rb_mongory_memory_pool_new(void) {
   memcpy(&pool->base, base, sizeof(mongory_memory_pool));
   pool->owner = NULL;
   pool->next_scratch = NULL;
+  pool->scratch_refs_ptr = NULL;
   free(base);
 
   return pool;
 }
 
-bool rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_message) {
-  if (pool->error) {
-    const char *msg = pool->error->message;
+void rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_message) {
+  if (pool && pool->error) {
+    const char *msg = pool->error->message ? pool->error->message : "Unknown error";
     pool->error = NULL;
     rb_raise(rb_mongory_e_type_error, "%s: %s", error_message, msg);
   }
-  return false;
 }
 
 void Init_mongory_ext(void) {
   // Initialize mongory core
   mongory_init();
+
+  rb_gc_register_address(&rb_mongory_m_mongory);
+  rb_gc_register_address(&rb_mongory_m_matchers);
+  rb_gc_register_address(&rb_mongory_c_matcher);
+  rb_gc_register_address(&rb_mongory_c_matcher_context);
+  rb_gc_register_address(&rb_mongory_e_error);
+  rb_gc_register_address(&rb_mongory_e_type_error);
+  rb_gc_register_address(&rb_mongory_data_converter);
+  rb_gc_register_address(&rb_mongory_condition_converter);
 
   // Define modules and classes
   rb_mongory_m_mongory = rb_define_module("Mongory");

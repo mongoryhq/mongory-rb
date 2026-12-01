@@ -44,8 +44,8 @@ module Mongory
       def convert(target, other = NOTHING)
         convert_strategy = @convert_strategy_map[target.class] ||= find_strategy(target)
 
-        return fallback(target, other) if convert_strategy == NOTHING
-        return target.instance_exec(&convert_strategy) if other == NOTHING
+        return fallback(target, other) if NOTHING.equal?(convert_strategy)
+        return target.instance_exec(&convert_strategy) if NOTHING.equal?(other)
 
         target.instance_exec(other, &convert_strategy)
       end
@@ -95,14 +95,14 @@ module Mongory
       # @return [void]
       # @raise [RuntimeError] if input is invalid
       def register(klass, converter = nil, &block)
-        raise 'converter or block is required.' if [converter, block].compact.empty?
-        raise 'A class or module is reuqired.' unless klass.is_a?(Module)
+        raise 'converter or block is required.' unless converter || block
+        raise 'A class or module is required.' unless klass.is_a?(Module)
 
         if converter.is_a?(Symbol)
           register(klass) { |*args, &bl| send(converter, *args, &bl) }
         elsif block.is_a?(Proc)
           @registries.unshift(Registry.new(klass, block).freeze)
-          @convert_strategy_map[klass] = block
+          @convert_strategy_map.clear
         else
           raise 'Support Symbol and block only.'
         end

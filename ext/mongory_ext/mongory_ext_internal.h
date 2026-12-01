@@ -9,6 +9,8 @@
 #include "mongory-core.h"
 #include <ruby.h>
 #include <ruby/encoding.h>
+#include <stdbool.h>
+#include <string.h>
 
 // Shared Ruby module, class, error, and converter references initialized in Init_mongory_ext
 extern VALUE rb_mongory_m_mongory;
@@ -32,12 +34,14 @@ typedef struct rb_mongory_matcher_t {
   mongory_table *symbol_map;
   mongory_array *mark_list;
   VALUE ctx;
+  bool tracing;
 } rb_mongory_matcher_t;
 
 struct rb_mongory_memory_pool_t {
   mongory_memory_pool base;
   rb_mongory_matcher_t *owner;
   rb_mongory_memory_pool_t *next_scratch;
+  VALUE *scratch_refs_ptr;
 };
 
 typedef struct rb_mongory_table_t {
@@ -51,9 +55,17 @@ typedef struct rb_mongory_array_t {
   VALUE rb_array;
 } rb_mongory_array_t;
 
+static inline char *rb_mongory_pool_strdup(mongory_memory_pool *pool, const char *str) {
+  if (!pool || !str) return NULL;
+  size_t len = strlen(str);
+  char *copy = (char *)MG_ALLOC(pool, len + 1);
+  if (copy) memcpy(copy, str, len + 1);
+  return copy;
+}
+
 // Pool & error helpers (mongory_ext.c)
 rb_mongory_memory_pool_t *rb_mongory_memory_pool_new(void);
-bool rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_message);
+void rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_message);
 
 // Matcher registration (rb_mongory_matcher.c)
 void rb_mongory_init_matcher(void);

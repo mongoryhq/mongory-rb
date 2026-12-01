@@ -22,10 +22,7 @@ module Mongory
         "#<#{@label}>"
       end
 
-      # @return [String] formatted label
-      def to_s
-        "#<#{@label}>"
-      end
+      alias_method :to_s, :inspect
     end
   end
 end

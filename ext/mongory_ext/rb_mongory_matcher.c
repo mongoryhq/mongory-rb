@@ -96,6 +96,10 @@ static VALUE rb_mongory_matcher_initialize(int argc, VALUE *argv, VALUE self) {
   wrapper->string_map = mongory_table_new(matcher_pool_base);
   wrapper->symbol_map = mongory_table_new(matcher_pool_base);
   wrapper->mark_list = mongory_array_new(matcher_pool_base);
+  if (!wrapper->string_map || !wrapper->symbol_map || !wrapper->mark_list) {
+    rb_mongory_matcher_release_pools(wrapper);
+    rb_raise(rb_mongory_e_error, "Failed to allocate matcher tables");
+  }
   matcher_pool->owner = wrapper;
   scratch_pool->owner = wrapper;
   rb_mongory_matcher_parse_argv(wrapper, argc, argv);
@@ -143,7 +147,12 @@ static void rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, 
   }
   VALUE converted_condition = rb_funcall(rb_mongory_condition_converter, rb_intern("convert"), 1, condition);
   self->condition = rb_to_mongory_value_deep(self->pool, converted_condition);
+  if (!self->condition) {
+    RB_GC_GUARD(converted_condition);
+    rb_raise(rb_mongory_e_error, "Failed to convert condition");
+  }
   self->mark_list->push(self->mark_list, self->condition);
+  RB_GC_GUARD(converted_condition);
 }
 
 typedef struct {
@@ -156,12 +165,21 @@ typedef struct {
   rb_mongory_matcher_t *wrapper;
   mongory_memory_pool *scratch_pool;
   VALUE data;
+  VALUE *refs_ptr;
 } rb_mongory_match_call_t;
 
 typedef struct {
   rb_mongory_matcher_t *wrapper;
   mongory_memory_pool *scratch_pool;
 } rb_mongory_explain_call_t;
+
+typedef struct {
+  rb_mongory_scratch_lease_t lease;
+  rb_mongory_matcher_t *wrapper;
+  VALUE data;
+  VALUE *refs_ptr;
+  bool trace_enabled;
+} rb_mongory_trace_call_t;
 
 // Pops an idle scratch pool from wrapper->scratch_free_list, or allocates a new
 // reusable pool when re-entered concurrently; release resets and pushes it back.
@@ -193,6 +211,7 @@ static VALUE rb_mongory_scratch_release(VALUE arg) {
     return Qnil;
   }
   lease->scratch = NULL;
+  scratch->scratch_refs_ptr = NULL;
   if (lease->wrapper && lease->wrapper->pool == lease->owner_pool) {
     scratch->base.error = NULL;
     scratch->base.reset(&scratch->base);
@@ -209,11 +228,10 @@ static VALUE rb_mongory_matcher_match_body(VALUE arg) {
   rb_mongory_matcher_t *self_wrapper = call->wrapper;
   mongory_matcher *matcher = self_wrapper->matcher;
   mongory_memory_pool *scratch_pool = call->scratch_pool;
+  ((rb_mongory_memory_pool_t *)scratch_pool)->scratch_refs_ptr = call->refs_ptr;
   mongory_value *data_value = rb_to_mongory_value_shallow(scratch_pool, call->data);
 
-  if (rb_mongory_error_handling(scratch_pool, "Match failed")) {
-    return Qnil;
-  }
+  rb_mongory_error_handling(scratch_pool, "Match failed");
 
   bool result = mongory_matcher_match(matcher, data_value);
   return result ? Qtrue : Qfalse;
@@ -222,13 +240,19 @@ static VALUE rb_mongory_matcher_match_body(VALUE arg) {
 // Mongory::Matcher#match?(data)
 static VALUE rb_mongory_matcher_match(VALUE self, VALUE data) {
   rb_mongory_matcher_t *self_wrapper = get_initialized_matcher(self);
+  if (self_wrapper->tracing) {
+    rb_raise(rb_mongory_e_error, "Cannot call match? re-entrantly while trace_tree is active on the same Matcher");
+  }
   rb_mongory_scratch_lease_t lease = rb_mongory_scratch_acquire(self_wrapper);
+  VALUE refs = Qnil;
   rb_mongory_match_call_t call = {
     .wrapper = self_wrapper,
     .scratch_pool = &lease.scratch->base,
     .data = data,
+    .refs_ptr = &refs,
   };
   VALUE result = rb_ensure(rb_mongory_matcher_match_body, (VALUE)&call, rb_mongory_scratch_release, (VALUE)&lease);
+  RB_GC_GUARD(refs);
   RB_GC_GUARD(self);
   return result;
 }
@@ -365,33 +389,53 @@ static VALUE rb_mongory_matcher_explain(VALUE self) {
   return Qnil;
 }
 
+static VALUE rb_mongory_matcher_trace_tree_body(VALUE arg) {
+  rb_mongory_trace_call_t *call = (rb_mongory_trace_call_t *)arg;
+  mongory_memory_pool *trace_pool = &call->lease.scratch->base;
+  call->lease.scratch->scratch_refs_ptr = call->refs_ptr;
+  mongory_value *data_value = rb_to_mongory_value_shallow(trace_pool, call->data);
+  rb_mongory_error_handling(trace_pool, "Trace failed");
+
+  call->wrapper->tracing = true;
+  call->trace_enabled = true;
+  mongory_value *tree = mongory_matcher_trace_tree(call->wrapper->matcher, data_value);
+  call->trace_enabled = false;
+  call->wrapper->tracing = false;
+  rb_mongory_error_handling(trace_pool, "Trace failed");
+
+  return rb_mongory_tree_node_to_rb(tree);
+}
+
+static VALUE rb_mongory_matcher_trace_tree_ensure(VALUE arg) {
+  rb_mongory_trace_call_t *call = (rb_mongory_trace_call_t *)arg;
+  if (call->wrapper) {
+    if (call->trace_enabled && call->wrapper->matcher) {
+      mongory_matcher_disable_trace(call->wrapper->matcher);
+      call->trace_enabled = false;
+    }
+    call->wrapper->tracing = false;
+  }
+  return rb_mongory_scratch_release((VALUE)&call->lease);
+}
+
 // Mongory::Matcher#trace_tree(data)
 static VALUE rb_mongory_matcher_trace_tree(VALUE self, VALUE data) {
   rb_mongory_matcher_t *wrapper = get_initialized_matcher(self);
-  rb_mongory_memory_pool_t *trace_pool = rb_mongory_memory_pool_new();
-  trace_pool->owner = wrapper;
-  mongory_memory_pool *trace_pool_base = &trace_pool->base;
-  mongory_value *data_value = rb_to_mongory_value_shallow(trace_pool_base, data);
-
-  if (trace_pool_base->error) {
-    char err_msg[256];
-    snprintf(err_msg, sizeof(err_msg), "%s",
-             trace_pool_base->error->message ? trace_pool_base->error->message : "Unknown error");
-    trace_pool_base->free(trace_pool_base);
-    rb_raise(rb_mongory_e_type_error, "Trace failed: %s", err_msg);
+  if (wrapper->tracing) {
+    rb_raise(rb_mongory_e_error, "Cannot call trace_tree re-entrantly on the same Matcher");
   }
-
-  mongory_value *tree = mongory_matcher_trace_tree(wrapper->matcher, data_value);
-  if (trace_pool_base->error) {
-    char err_msg[256];
-    snprintf(err_msg, sizeof(err_msg), "%s",
-             trace_pool_base->error->message ? trace_pool_base->error->message : "Unknown error");
-    trace_pool_base->free(trace_pool_base);
-    rb_raise(rb_mongory_e_type_error, "Trace failed: %s", err_msg);
-  }
-  VALUE result = rb_mongory_tree_node_to_rb(tree);
-  trace_pool_base->free(trace_pool_base);
-
+  VALUE refs = Qnil;
+  rb_mongory_trace_call_t call = {
+    .lease = rb_mongory_scratch_acquire(wrapper),
+    .wrapper = wrapper,
+    .data = data,
+    .refs_ptr = &refs,
+    .trace_enabled = false,
+  };
+  VALUE result = rb_ensure(rb_mongory_matcher_trace_tree_body, (VALUE)&call, rb_mongory_matcher_trace_tree_ensure,
+                           (VALUE)&call);
+  RB_GC_GUARD(refs);
+  RB_GC_GUARD(self);
   return result;
 }
 

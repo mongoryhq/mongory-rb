@@ -3,7 +3,7 @@
  * @brief Ruby <-> mongory_value conversion, lazy wrappers, and key caches.
  */
 #include "mongory_ext_internal.h"
-#include <string.h>
+#include "mongory-core/src/foundations/memory_pool_private.h"
 
 typedef struct {
   mongory_table *table;
@@ -11,10 +11,25 @@ typedef struct {
 } hash_conv_ctx;
 
 static char *rb_mongory_value_to_cstr(mongory_value *value, mongory_memory_pool *pool) {
-  (void)pool;
+  if (!pool) return NULL;
+  if (!value || !value->origin) {
+    return rb_mongory_pool_strdup(pool, "null");
+  }
   VALUE rb_value = (VALUE)value->origin;
   VALUE rb_str = rb_funcall(rb_value, rb_intern("inspect"), 0);
-  return StringValueCStr(rb_str);
+  const char *cstr = StringValueCStr(rb_str);
+  char *copy = rb_mongory_pool_strdup(pool, cstr);
+  RB_GC_GUARD(rb_str);
+  return copy;
+}
+
+static mongory_value *rb_wrap_unsupported(mongory_memory_pool *pool, VALUE rb_value) {
+  mongory_value *mg_value = mongory_value_wrap_u(pool, (void *)rb_value);
+  if (mg_value) {
+    mg_value->origin = (void *)rb_value;
+    mg_value->to_str = rb_mongory_value_to_cstr;
+  }
+  return mg_value;
 }
 
 static mongory_value *rb_to_mongory_value_primitive(mongory_memory_pool *pool, VALUE rb_value) {
@@ -33,11 +48,11 @@ static mongory_value *rb_to_mongory_value_primitive(mongory_memory_pool *pool, V
     break;
 
   case T_FIXNUM:
-    mg_value = mongory_value_wrap_i(pool, rb_num2long_inline(rb_value));
+    mg_value = mongory_value_wrap_i(pool, FIX2LONG(rb_value));
     break;
 
   case T_BIGNUM:
-    mg_value = mongory_value_wrap_i(pool, rb_num2ll_inline(rb_value));
+    mg_value = mongory_value_wrap_i(pool, NUM2LL(rb_value));
     break;
 
   case T_FLOAT:
@@ -62,7 +77,7 @@ static mongory_value *rb_to_mongory_value_primitive(mongory_memory_pool *pool, V
 static mongory_value *rb_to_mongory_value_shallow_rec(mongory_memory_pool *pool, VALUE rb_value, bool converted) {
   mongory_value *mg_value = rb_to_mongory_value_primitive(pool, rb_value);
   if (mg_value) {
-    mg_value->origin = rb_value;
+    mg_value->origin = (void *)rb_value;
     return mg_value;
   }
 
@@ -77,14 +92,26 @@ static mongory_value *rb_to_mongory_value_shallow_rec(mongory_memory_pool *pool,
 
   default:
     if (converted) {
-      mg_value = mongory_value_wrap_u(pool, (void *)rb_value);
-      break;
+      return rb_wrap_unsupported(pool, rb_value);
     } else {
       VALUE converted_value = rb_funcall(rb_mongory_data_converter, rb_intern("convert"), 1, rb_value);
-      return rb_to_mongory_value_shallow_rec(pool, converted_value, true);
+      if (converted_value != rb_value) {
+        rb_mongory_memory_pool_t *rb_pool = (rb_mongory_memory_pool_t *)pool;
+        if (rb_pool && rb_pool->scratch_refs_ptr) {
+          if (NIL_P(*rb_pool->scratch_refs_ptr)) {
+            *rb_pool->scratch_refs_ptr = rb_ary_new();
+          }
+          rb_ary_push(*rb_pool->scratch_refs_ptr, converted_value);
+        }
+      }
+      mongory_value *res = rb_to_mongory_value_shallow_rec(pool, converted_value, true);
+      RB_GC_GUARD(converted_value);
+      return res;
     }
   }
-  mg_value->origin = rb_value;
+  if (mg_value) {
+    mg_value->origin = (void *)rb_value;
+  }
   return mg_value;
 }
 
@@ -109,26 +136,37 @@ static int hash_foreach_deep_convert_cb(VALUE key, VALUE val, VALUE ptr) {
     store_map = owner->string_map;
   }
   mongory_value *store = mongory_value_wrap_u(ctx->pool, NULL);
+  if (!store) {
+    return ST_STOP;
+  }
   store->origin = (void *)key;
   store_map->set(store_map, key_str, store);
   owner->mark_list->push(owner->mark_list, store);
   mongory_value *cval = rb_to_mongory_value_deep(ctx->pool, val);
+  if (!cval) {
+    return ST_STOP;
+  }
   ctx->table->set(ctx->table, key_str, cval);
+  RB_GC_GUARD(key);
   return ST_CONTINUE;
 }
 
 static mongory_value *rb_to_mongory_value_deep_rec(mongory_memory_pool *pool, VALUE rb_value, bool converted) {
   mongory_value *mg_value = rb_to_mongory_value_primitive(pool, rb_value);
   if (mg_value) {
-    mg_value->origin = rb_value;
+    mg_value->origin = (void *)rb_value;
     return mg_value;
   }
   switch (TYPE(rb_value)) {
   case T_ARRAY: {
     mongory_array *array = mongory_array_new(pool);
+    if (!array) return NULL;
 
     for (long i = 0; i < RARRAY_LEN(rb_value); i++) {
-      array->push(array, rb_to_mongory_value_deep(pool, RARRAY_AREF(rb_value, i)));
+      mongory_value *elem = rb_to_mongory_value_deep(pool, RARRAY_AREF(rb_value, i));
+      if (!elem || !array->push(array, elem)) {
+        return NULL;
+      }
     }
     mg_value = mongory_value_wrap_a(pool, array);
     break;
@@ -136,6 +174,7 @@ static mongory_value *rb_to_mongory_value_deep_rec(mongory_memory_pool *pool, VA
 
   case T_HASH: {
     mongory_table *table = mongory_table_new(pool);
+    if (!table) return NULL;
 
     hash_conv_ctx ctx = {table, pool};
     rb_hash_foreach(rb_value, hash_foreach_deep_convert_cb, (VALUE)&ctx);
@@ -146,15 +185,31 @@ static mongory_value *rb_to_mongory_value_deep_rec(mongory_memory_pool *pool, VA
 
   default:
     if (converted) {
-      mg_value = mongory_value_wrap_u(pool, (void *)rb_value);
-      break;
+      return rb_wrap_unsupported(pool, rb_value);
     } else {
       VALUE converted_value = rb_funcall(rb_mongory_data_converter, rb_intern("convert"), 1, rb_value);
-      mg_value = rb_to_mongory_value_deep_rec(pool, converted_value, true);
-      break;
+      if (converted_value != rb_value) {
+        rb_mongory_memory_pool_t *rb_pool = (rb_mongory_memory_pool_t *)pool;
+        rb_mongory_matcher_t *owner = rb_pool ? rb_pool->owner : NULL;
+        if (owner && owner->mark_list) {
+          mongory_value *mark_entry = mongory_value_wrap_u(pool, NULL);
+          if (mark_entry) {
+            mark_entry->origin = (void *)converted_value;
+            owner->mark_list->push(owner->mark_list, mark_entry);
+          }
+        }
+      }
+      mongory_value *res = rb_to_mongory_value_deep_rec(pool, converted_value, true);
+      if (res) {
+        res->origin = (void *)rb_value;
+      }
+      RB_GC_GUARD(converted_value);
+      return res;
     }
   }
-  mg_value->origin = rb_value;
+  if (mg_value) {
+    mg_value->origin = (void *)rb_value;
+  }
   return mg_value;
 }
 
@@ -190,17 +245,20 @@ typedef struct {
 
 static int rb_mongory_table_each_cb(VALUE key, VALUE val, VALUE arg) {
   rb_table_each_ctx_t *ctx = (rb_table_each_ctx_t *)arg;
+  VALUE key_str = Qnil;
   const char *key_cstr;
   if (RB_TYPE_P(key, T_SYMBOL)) {
     key_cstr = rb_id2name(rb_sym2id(key));
   } else if (RB_TYPE_P(key, T_STRING)) {
     key_cstr = StringValueCStr(key);
   } else {
-    VALUE key_str = rb_funcall(key, rb_intern("to_s"), 0);
+    key_str = rb_funcall(key, rb_intern("to_s"), 0);
     key_cstr = StringValueCStr(key_str);
   }
   mongory_value *mg_val = rb_to_mongory_value_shallow(ctx->pool, val);
-  if (!ctx->callback((char *)key_cstr, mg_val, ctx->acc)) {
+  bool cont = mg_val && ctx->callback((char *)key_cstr, mg_val, ctx->acc);
+  RB_GC_GUARD(key_str);
+  if (!cont) {
     ctx->completed = false;
     return ST_STOP;
   }
@@ -284,35 +342,59 @@ mongory_value *rb_mongory_array_wrap(mongory_memory_pool *pool, VALUE rb_array) 
   return mg_value;
 }
 
-VALUE rb_mongory_cache_fetch_string(rb_mongory_matcher_t *owner, const char *key) {
-  if (!owner || !owner->string_map) return rb_utf8_str_new_cstr(key);
-  mongory_value *v = owner->string_map->get(owner->string_map, (char *)key);
-  if (v && v->origin) return (VALUE)v->origin;
-  VALUE s = rb_utf8_str_new_cstr(key);
-  mongory_value *store = mongory_value_wrap_u(owner->pool, NULL);
-  store->origin = (void *)s;
-  owner->string_map->set(owner->string_map, (char *)key, store);
-  owner->mark_list->push(owner->mark_list, store);
-  return s;
+static VALUE rb_mongory_build_string_key(const char *key) {
+  return rb_utf8_str_new_cstr(key);
 }
 
-static inline VALUE char_key_to_symbol(const char *key, rb_encoding *enc) {
-  ID id = rb_check_id_cstr(key, (long)strlen(key), enc);
-  if (!id) id = rb_intern3(key, (long)strlen(key), enc);
+static VALUE rb_mongory_build_symbol_key(const char *key) {
+  rb_encoding *enc = rb_utf8_encoding();
+  long len = (long)strlen(key);
+  ID id = rb_check_id_cstr(key, len, enc);
+  if (!id) id = rb_intern3(key, len, enc);
   return ID2SYM(id);
 }
 
-VALUE rb_mongory_cache_fetch_symbol(rb_mongory_matcher_t *owner, const char *key) {
-  rb_encoding *enc = rb_utf8_encoding();
-  if (!owner || !owner->symbol_map) {
-    return char_key_to_symbol(key, enc);
+static VALUE rb_mongory_cache_fetch_key(rb_mongory_matcher_t *owner, mongory_table *map, const char *key,
+                                        VALUE (*build_fn)(const char *)) {
+  if (!owner || !map) {
+    return build_fn(key);
   }
-  mongory_value *v = owner->symbol_map->get(owner->symbol_map, (char *)key);
-  if (v && v->origin) return (VALUE)v->origin;
-  VALUE sym = char_key_to_symbol(key, enc);
+  mongory_memory_pool_lock(owner->pool);
+  mongory_value *v = map->get(map, (char *)key);
+  if (v && v->origin) {
+    VALUE cached = (VALUE)v->origin;
+    mongory_memory_pool_unlock(owner->pool);
+    return cached;
+  }
+  mongory_memory_pool_unlock(owner->pool);
+
+  VALUE built = build_fn(key);
+
+  mongory_memory_pool_lock(owner->pool);
+  v = map->get(map, (char *)key);
+  if (v && v->origin) {
+    VALUE cached = (VALUE)v->origin;
+    mongory_memory_pool_unlock(owner->pool);
+    RB_GC_GUARD(built);
+    return cached;
+  }
   mongory_value *store = mongory_value_wrap_u(owner->pool, NULL);
-  store->origin = (void *)sym;
-  owner->symbol_map->set(owner->symbol_map, (char *)key, store);
-  owner->mark_list->push(owner->mark_list, store);
-  return sym;
+  if (store) {
+    store->origin = (void *)built;
+    map->set(map, (char *)key, store);
+    if (owner->mark_list) {
+      owner->mark_list->push(owner->mark_list, store);
+    }
+  }
+  mongory_memory_pool_unlock(owner->pool);
+  RB_GC_GUARD(built);
+  return built;
+}
+
+VALUE rb_mongory_cache_fetch_string(rb_mongory_matcher_t *owner, const char *key) {
+  return rb_mongory_cache_fetch_key(owner, owner ? owner->string_map : NULL, key, rb_mongory_build_string_key);
+}
+
+VALUE rb_mongory_cache_fetch_symbol(rb_mongory_matcher_t *owner, const char *key) {
+  return rb_mongory_cache_fetch_key(owner, owner ? owner->symbol_map : NULL, key, rb_mongory_build_symbol_key);
 }

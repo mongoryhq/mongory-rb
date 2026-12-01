@@ -85,5 +85,13 @@ RSpec.describe Mongory::Converters::DataConverter do
       # Subclass lookup caches into @convert_strategy_map at runtime even after freeze
       expect(isolated_converter.convert(sub_class.new)).to eq('converted_base')
     end
+
+    it 'invalidates cached subclass strategies when re-registering a parent converter' do
+      isolated_converter.register(base_class) { 'first_parent' }
+      expect(isolated_converter.convert(sub_class.new)).to eq('first_parent')
+
+      isolated_converter.register(base_class) { 'updated_parent' }
+      expect(isolated_converter.convert(sub_class.new)).to eq('updated_parent')
+    end
   end
 end

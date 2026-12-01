@@ -9,12 +9,12 @@ module Mongory
     #
     # - Arrays are recursively converted
     # - Hashes are interpreted as nested conditions
-    # - Regex becomes a Mongo-style `$regex` hash
+    # - Regexps are passed through as-is
     # - Strings and Integers are passed through
     # - Everything else falls back to DataConverter
     #
-    # @example Convert a regex
-    #   ValueConverter.instance.convert(/foo/) #=> { "$regex" => "foo" }
+    # @example Pass through a regex
+    #   ValueConverter.instance.convert(/foo/) #=> /foo/
     #
     class ValueConverter < AbstractConverter
       alias_method :super_convert, :convert
@@ -45,7 +45,7 @@ module Mongory
       #
       # @return [ConditionConverter] the condition converter instance
       def condition_converter
-        @condition_converter ||= Mongory.condition_converter
+        Mongory.condition_converter
       end
     end
   end

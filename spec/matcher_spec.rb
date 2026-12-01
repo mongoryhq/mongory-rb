@@ -197,6 +197,41 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(matcher.match?(score: 8, tag: 'ok')).to be true
       expect(matcher.match?(score: 2, tag: 'ok')).to be false
     end
+
+    it 'cleans up trace state when a callback raises during trace_tree' do
+      matcher = described_class.new(score: { '$gt' => 5 }, tag: 'ok')
+      boom_record = DummyModel.new(nil)
+      boom_record.define_singleton_method(:as_json) { raise 'boom trace' }
+
+      expect { matcher.trace_tree(score: boom_record, tag: 'ok') }.to raise_error(RuntimeError, 'boom trace')
+      expect(matcher.match?(score: 8, tag: 'ok')).to be true
+      expect(matcher.trace_tree(score: 8, tag: 'ok')[:result]).to eq(:pass)
+    end
+
+    it 'survives GC.stress during DataConverter evaluation and preserves regex explain_tree' do
+      matcher = described_class.new(val: '0_conv')
+      ephemeral_model = lambda do |idx|
+        obj = DummyModel.new(nil)
+        obj.define_singleton_method(:as_json) { "#{idx}_conv" }
+        obj
+      end
+      GC.stress = true
+      begin
+        5.times { |idx| expect(matcher.match?(val: ephemeral_model.call(idx))).to be idx.zero? }
+      ensure
+        GC.stress = false
+      end
+
+      [
+        described_class.new(name: { '$regex' => '^a' }),
+        described_class.new(name: { '$regex' => '^a', '$options' => 'i' }),
+        described_class.new(name: /^a/i)
+      ].each do |rx_matcher|
+        before = rx_matcher.explain_tree
+        rx_matcher.match?(name: 'Alice')
+        expect(rx_matcher.explain_tree).to eq(before)
+      end
+    end
   end
 
   describe 'custom Ruby matchers via AbstractMatcher' do
@@ -224,6 +259,36 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(matcher.match?(count: 9)).to be true
       expect(matcher.match?(count: 10)).to be false
       expect { described_class.new(count: { '$divisibleBy' => 0 }) }.to raise_error(Mongory::TypeError)
+    end
+
+    it 'passes integer length from $size into nested custom matchers' do
+      matcher = described_class.new(tags: { '$size' => { '$divisibleBy' => 2 } })
+      expect(matcher.match?(tags: %w(a b))).to be true
+      expect(matcher.match?(tags: %w(a))).to be false
+    end
+
+    it 'blocks re-entrant match? and trace_tree during trace_tree and cleans up afterwards' do
+      holder = []
+      reenter_cls = Class.new(Mongory::Matchers::AbstractMatcher) do
+        define_method(:match?) do |rec|
+          holder[0].public_send(rec, x: :match)
+        end
+      end
+      Object.const_set(:SpecReenterTraceMatcher, reenter_cls)
+      Mongory::Matchers.register(:spec_reenter, '$specReenter', SpecReenterTraceMatcher)
+
+      matcher = described_class.new(x: { '$specReenter' => true })
+      holder << matcher
+      expect { matcher.trace_tree(x: :match?) }.to raise_error(Mongory::Error, /re-entrantly/)
+      expect { matcher.trace_tree(x: :trace_tree) }.to raise_error(Mongory::Error, /re-entrantly/)
+
+      holder[0] = described_class.new(x: :match)
+      expect(matcher.match?(x: :match?)).to be true
+    ensure
+      Mongory::Matchers.instance_variable_get(:@operator_mapping).delete('$specReenter')
+      Mongory::Matchers.instance_variable_get(:@registries).reject! { |r| r.operator == '$specReenter' }
+      Symbol.undef_method(:spec_reenter) if Symbol.method_defined?(:spec_reenter)
+      Object.send(:remove_const, :SpecReenterTraceMatcher) if Object.const_defined?(:SpecReenterTraceMatcher)
     end
 
     it 'handles missing nested parents without crashing when passing nil' do
