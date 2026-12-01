@@ -95,18 +95,20 @@ RSpec.describe 'Mongory fuzzing' do
 
   it 'never crashes on hostile randomized conditions in Matcher' do
     rng = Random.new(seed + 1)
-    (iterations / 2).times do
+    (iterations / 2).times do |i|
       cond = random_hostile_condition(rng, 2)
       rec = random_record(rng)
 
       begin
         matcher = Mongory::Matcher.new(cond)
-        matcher.match?(rec)
-        matcher.explain_tree
-        matcher.trace_tree(rec)
       rescue Mongory::Error
-        nil
+        next
       end
+
+      expect(matcher.explain_tree).to be_a(Hash)
+      res = matcher.match?(rec)
+      trace = matcher.trace_tree(rec)
+      expect(trace[:result]).to eq(res ? :pass : :fail), "hostile iter=#{i} cond=#{cond.inspect} rec=#{rec.inspect}"
     end
   end
 end

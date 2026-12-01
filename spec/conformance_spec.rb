@@ -11,6 +11,10 @@ require 'json'
 # Without MONGORY_SPEC_DIR the whole group is skipped, so the default `rake`
 # task keeps working offline.
 spec_dir = ENV.fetch('MONGORY_SPEC_DIR', nil)
+if spec_dir.nil? || spec_dir.empty?
+  sibling_spec = File.expand_path('../../mongory-spec', __dir__)
+  spec_dir = sibling_spec if Dir.exist?(File.join(sibling_spec, 'fixtures'))
+end
 fixtures_dir = spec_dir && File.join(spec_dir, 'fixtures')
 fixture_files = fixtures_dir && Dir.exist?(fixtures_dir) ? Dir.glob(File.join(fixtures_dir, '**', '*.json')).sort : []
 
@@ -34,9 +38,16 @@ RSpec.describe 'mongory-spec conformance' do
           else
             let(:matcher) { Mongory::Matcher.new(suite['condition']) }
 
+            it 'builds explain_tree Hash' do
+              expect(matcher.explain_tree).to be_a(Hash)
+            end
+
             suite['records'].each_with_index do |record, index|
               it "record ##{index} #{record['data'].to_json} => #{record['expected']}" do
-                expect(matcher.match?(record['data'])).to be(record['expected'])
+                expected = record['expected']
+                expect(matcher.match?(record['data'])).to be(expected)
+                trace = matcher.trace_tree(record['data'])
+                expect(trace[:result]).to eq(expected ? :pass : :fail)
               end
             end
           end

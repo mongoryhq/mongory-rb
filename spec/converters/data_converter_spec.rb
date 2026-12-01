@@ -41,18 +41,19 @@ RSpec.describe Mongory::Converters::DataConverter do
   end
 
   describe '#register and override behavior' do
+    let(:isolated_converter) { Class.new(described_class).instance }
     let(:klass) { Struct.new(:val) }
 
     before do
-      subject.register(klass) { "original:#{val}" }
+      isolated_converter.register(klass) { "original:#{val}" }
     end
 
     it 'uses the most recently registered converter' do
       instance = klass.new('foo')
-      expect(subject.convert(instance)).to eq('original:foo')
+      expect(isolated_converter.convert(instance)).to eq('original:foo')
 
-      subject.register(klass) { "new:#{val.upcase}" }
-      expect(subject.convert(instance)).to eq('new:FOO')
+      isolated_converter.register(klass) { "new:#{val.upcase}" }
+      expect(isolated_converter.convert(instance)).to eq('new:FOO')
     end
   end
 

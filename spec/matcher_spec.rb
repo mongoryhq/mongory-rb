@@ -235,6 +235,13 @@ RSpec.describe Mongory::Matcher, type: :model do
   end
 
   describe 'custom Ruby matchers via AbstractMatcher' do
+    def unregister_spec_matcher(method_sym, operator, const_name)
+      Mongory::Matchers.instance_variable_get(:@operator_mapping).delete(operator)
+      Mongory::Matchers.instance_variable_get(:@registries).reject! { |r| r.operator == operator }
+      Symbol.undef_method(method_sym) if Symbol.method_defined?(method_sym)
+      Object.send(:remove_const, const_name) if Object.const_defined?(const_name)
+    end
+
     before(:all) do
       @divisible_matcher = Class.new(Mongory::Matchers::AbstractMatcher) do
         def match(record)
@@ -251,7 +258,7 @@ RSpec.describe Mongory::Matcher, type: :model do
     end
 
     after(:all) do
-      Object.send(:remove_const, :SpecDivisibleByMatcher)
+      unregister_spec_matcher(:divisible_by, '$divisibleBy', :SpecDivisibleByMatcher)
     end
 
     it 'evaluates custom matchers through mongory-core and supports symbol snippets' do
@@ -285,10 +292,7 @@ RSpec.describe Mongory::Matcher, type: :model do
       holder[0] = described_class.new(x: :match)
       expect(matcher.match?(x: :match?)).to be true
     ensure
-      Mongory::Matchers.instance_variable_get(:@operator_mapping).delete('$specReenter')
-      Mongory::Matchers.instance_variable_get(:@registries).reject! { |r| r.operator == '$specReenter' }
-      Symbol.undef_method(:spec_reenter) if Symbol.method_defined?(:spec_reenter)
-      Object.send(:remove_const, :SpecReenterTraceMatcher) if Object.const_defined?(:SpecReenterTraceMatcher)
+      unregister_spec_matcher(:spec_reenter, '$specReenter', :SpecReenterTraceMatcher)
     end
 
     it 'handles missing nested parents without crashing when passing nil' do
@@ -309,7 +313,7 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(capture.match?('a' => 1)).to be true
       expect(seen).to eq([nil, nil])
     ensure
-      Object.send(:remove_const, :SpecNilCaptureMatcher) if Object.const_defined?(:SpecNilCaptureMatcher)
+      unregister_spec_matcher(:nil_capture, '$nilCapture', :SpecNilCaptureMatcher)
     end
   end
 end

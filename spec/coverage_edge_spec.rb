@@ -28,10 +28,26 @@ RSpec.describe 'Mongory edge coverage' do
       qb = described_class.new(records).where(role: 'admin')
       expect(qb.raw_condition).to eq('$and' => [{ 'role' => 'admin' }])
 
-      ctx_qb = qb.with_context(tenant: 'acme')
-      expect(ctx_qb.pluck(:name)).to eq(%w(Alice))
-      expect(ctx_qb.instance_variable_get(:@context).config).to include(tenant: 'acme')
-      expect(qb.instance_variable_get(:@context).config).not_to have_key(:tenant)
+      ctx_matcher = Class.new(Mongory::Matchers::AbstractMatcher) do
+        def match(record)
+          context.config[:tenant] == record
+        end
+      end
+      Object.const_set(:SpecTenantContextMatcher, ctx_matcher)
+      Mongory::Matchers.register(:spec_tenant_ctx, '$specTenantCtx', SpecTenantContextMatcher)
+      begin
+        ctx_qb = qb.with_context(tenant: 'acme')
+        expect(ctx_qb.pluck(:name)).to eq(%w(Alice))
+        expect(ctx_qb.or(name: { '$specTenantCtx' => true }).pluck(:name)).to eq(%w(Alice))
+        ctx_records = described_class.new([{ name: 'acme' }]).where(name: { '$specTenantCtx' => true })
+        expect(ctx_records.with_context(tenant: 'acme').pluck(:name)).to eq(%w(acme))
+        expect(ctx_records.pluck(:name)).to eq([])
+      ensure
+        Mongory::Matchers.instance_variable_get(:@operator_mapping).delete('$specTenantCtx')
+        Mongory::Matchers.instance_variable_get(:@registries).reject! { |r| r.operator == '$specTenantCtx' }
+        Symbol.undef_method(:spec_tenant_ctx) if Symbol.method_defined?(:spec_tenant_ctx)
+        Object.send(:remove_const, :SpecTenantContextMatcher) if Object.const_defined?(:SpecTenantContextMatcher)
+      end
     end
   end
 
