@@ -1,8 +1,15 @@
 name: _linux_cross_compile
+
 on:
   workflow_call:
     inputs:
       platform:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+      libc:
         required: true
         type: string
 
@@ -12,28 +19,12 @@ env:
 
 jobs:
   c-extension-compile:
-    name: C Extension Compile RB ${{matrix.ruby}}
+    name: C Extension Compile RB ${{ matrix.ruby }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - ruby: "2.6"
-            bundler: "2.1.4"
-          - ruby: "2.7"
-            bundler: "2.1.4"
-          - ruby: "3.0"
-            bundler: "2.5.6"
-          - ruby: "3.1"
-            bundler: "2.5.6"
-          - ruby: "3.2"
-            bundler: "2.5.6"
-          - ruby: "3.3"
-            bundler: "2.5.6"
-          - ruby: "3.4"
-            bundler: "2.5.6"
-          - ruby: "4.0"
-            bundler: "default"
-    runs-on: ubuntu-latest
+        ruby: ["2.6", "2.7", "3.0", "3.1", "3.2", "3.3", "3.4", "4.0"]
+    runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,24 +37,118 @@ jobs:
           git submodule update --init --recursive
 
       - uses: ruby/setup-ruby@v1
+        if: inputs.libc == 'glibc'
         with:
           ruby-version: ${{ matrix.ruby }}
-          bundler: ${{ matrix.bundler }}
-          bundler-cache: true
+          bundler: none
+          bundler-cache: false
 
-      - name: Compiling
+      - name: Compile and verify (glibc)
+        if: inputs.libc == 'glibc'
         run: |
-          bundle config set path vendor/bundle
-          bundle config set without "test"
-          bundle config set deployment false
-          bundle config set frozen false
-          bundle install --jobs 4
+          set -euo pipefail
+          mkdir -p out "lib/core/${{ matrix.ruby }}"
+          RUBY_ROOT="$(ruby -rrbconfig -e 'puts RbConfig::CONFIG["prefix"]')"
+          RUBYHDRDIR="$(ruby -rrbconfig -e 'puts RbConfig::CONFIG["rubyhdrdir"]')"
+          RUBYARCHHDRDIR="$(ruby -rrbconfig -e 'puts RbConfig::CONFIG["rubyarchhdrdir"]')"
+          case "${{ inputs.platform }}" in
+            x86_64-*)  MANYLINUX_ARCH="x86_64" ;;
+            aarch64-*) MANYLINUX_ARCH="aarch64" ;;
+            *) echo "Unexpected platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
 
-          echo "== Clean =="
-          bundle exec rake clean
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "$RUBY_ROOT:$RUBY_ROOT:ro" \
+            -v "${{ github.workspace }}/out:/out" \
+            -e "RUBYHDRDIR=$RUBYHDRDIR" \
+            -e "RUBYARCHHDRDIR=$RUBYARCHHDRDIR" \
+            "quay.io/pypa/manylinux_2_28_${MANYLINUX_ARCH}" \
+            bash -ceu '
+              gcc -shared -fPIC -O2 -std=c99 -pthread \
+                -Wall -Wextra -Wno-incompatible-pointer-types -Wno-int-conversion \
+                -Wno-declaration-after-statement -Wno-discarded-qualifiers \
+                -I/src/ext/mongory_ext \
+                -I"$RUBYARCHHDRDIR" \
+                -I"$RUBYHDRDIR/ruby/backward" \
+                -I"$RUBYHDRDIR" \
+                -I/src/ext/mongory_ext/mongory-core/include \
+                -I/src/ext/mongory_ext/mongory-core/src/foundations \
+                -I/src/ext/mongory_ext/mongory-core/src/matchers \
+                /src/ext/mongory_ext/*.c \
+                /src/ext/mongory_ext/mongory-core/src/foundations/*.c \
+                /src/ext/mongory_ext/mongory-core/src/matchers/*.c \
+                -lpthread -lm -o /out/mongory_ext.so
+            '
 
-          echo "== Compile (native, current container platform) =="
-          bundle exec rake compile
+          mv out/mongory_ext.so "lib/core/${{ matrix.ruby }}/mongory_ext.so"
+          so="lib/core/${{ matrix.ruby }}/mongory_ext.so"
+          arch_info="$(file "$so")"
+          echo "$arch_info"
+          case "${{ inputs.platform }}" in
+            x86_64-*)  echo "$arch_info" | grep -q 'x86-64' ;;
+            aarch64-*) echo "$arch_info" | grep -q 'ARM aarch64' ;;
+            *) echo "Unexpected platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
+
+          if readelf -d "$so" | grep -q 'libruby'; then
+            echo "ERROR: $so unexpectedly links libruby" >&2
+            readelf -d "$so"
+            exit 1
+          fi
+
+          ruby -e '
+            out = `readelf -V #{ARGV[0]}`
+            vers = out.scan(/GLIBC_(\d+\.\d+(?:\.\d+)?)/).flatten.uniq
+            bad = vers.select { |v| (v.split(".").map(&:to_i) <=> [2, 28, 0]) > 0 }
+            abort "GLIBC > 2.28 symbols detected: #{bad.inspect}" unless bad.empty?
+            puts "Verified GLIBC versions <= 2.28: #{vers.sort.inspect}"
+          ' "$so"
+
+          ruby -Ilib -rmongory -e 'raise "smoke failed" unless Mongory.compile(a: { "$gt" => 1 }).match?(a: 2)'
+
+      - name: Compile and verify (musl container)
+        if: inputs.libc == 'musl'
+        run: |
+          set -euo pipefail
+          mkdir -p out "lib/core/${{ matrix.ruby }}"
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${{ github.workspace }}/out:/out" \
+            -e "TARGET_PLATFORM=${{ inputs.platform }}" \
+            -e "RUBY_ABI=${{ matrix.ruby }}" \
+            "ruby:${{ matrix.ruby }}-alpine" \
+            sh -ceu '
+              apk add --no-cache build-base binutils file >/dev/null
+              cp -r /src /work
+              cd /work/ext/mongory_ext
+              rm -f Makefile *.o *.so *.bundle
+              MONGORY_PORTABLE_LINK=1 ruby extconf.rb
+              make -j"$(nproc)"
+
+              arch_info="$(file mongory_ext.so)"
+              echo "$arch_info"
+              case "$TARGET_PLATFORM" in
+                x86_64-*)  echo "$arch_info" | grep -q "x86-64" ;;
+                aarch64-*) echo "$arch_info" | grep -q "ARM aarch64" ;;
+                *) echo "Unexpected platform: $TARGET_PLATFORM" >&2; exit 1 ;;
+              esac
+
+              needed="$(readelf -d mongory_ext.so)"
+              echo "$needed"
+              echo "$needed" | grep -q "libc.musl-"
+              if echo "$needed" | grep -qE "libruby|libc\.so\.6"; then
+                echo "ERROR: unexpected DT_NEEDED in musl build" >&2
+                exit 1
+              fi
+
+              mkdir -p "/work/lib/core/$RUBY_ABI"
+              cp mongory_ext.so "/work/lib/core/$RUBY_ABI/mongory_ext.so"
+              cd /work
+              ruby -Ilib -rmongory -e "raise \"smoke failed\" unless Mongory.compile(a: { \"\$gt\" => 1 }).match?(a: 2)"
+              cp "/work/lib/core/$RUBY_ABI/mongory_ext.so" /out/mongory_ext.so
+            '
+          mv out/mongory_ext.so "lib/core/${{ matrix.ruby }}/mongory_ext.so"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -76,7 +161,7 @@ jobs:
   build-gem:
     name: Build gem
     needs: c-extension-compile
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,6 +171,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.2"
+          bundler: none
+          bundler-cache: false
 
       - name: Download artifact
         uses: actions/download-artifact@v4
@@ -93,33 +180,28 @@ jobs:
           pattern: compiled-${{ inputs.platform }}-*
           path: ./artifacts
 
-      - name: Install tree
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tree
-
-      - name: List artifacts
-        run: tree ./artifacts
-
-      - name: Move files to lib/core
-        run: |
-          echo $(find -name "*.so")
-          IFS=' ' read -r -a ruby_versions <<< "$RUBIES"
-          for ruby in "${ruby_versions[@]}"; do
-            mkdir -p lib/core/$ruby
-            mv -f ./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.so ./lib/core/$ruby/
-          done
-
-          tree ./lib/core
-
-      - name: Native build Gem
+      - name: Move files to lib/core and build gem
         env:
           RCD_PLATFORM: ${{ inputs.platform }}
           NATIVE_BUILD: 1
         run: |
+          set -euo pipefail
+          IFS=' ' read -r -a ruby_versions <<< "$RUBIES"
+          for ruby in "${ruby_versions[@]}"; do
+            mkdir -p "lib/core/$ruby"
+            mv -f "./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.so" "./lib/core/$ruby/mongory_ext.so"
+          done
+
           gem build mongory.gemspec
-          g=$(find -name "*.gem")
-          echo $g
+          g=(*.gem)
+          test "${#g[@]}" -eq 1
+          gem unpack "${g[0]}" --target /tmp/verify-gem
+          unpacked="/tmp/verify-gem/${g[0]%.gem}"
+          for ruby in "${ruby_versions[@]}"; do
+            test -f "$unpacked/lib/core/$ruby/mongory_ext.so"
+          done
+          test ! -d "$unpacked/ext"
+          ls -lh "${g[0]}"
 
       - name: Upload gem to artifacts
         uses: actions/upload-artifact@v4

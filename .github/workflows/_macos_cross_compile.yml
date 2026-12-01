@@ -1,4 +1,5 @@
 name: _macos_cross_compile
+
 on:
   workflow_call:
     inputs:
@@ -15,27 +16,11 @@ env:
 
 jobs:
   c-extension-compile:
-    name: C Extension Compile RB ${{matrix.ruby}}
+    name: C Extension Compile RB ${{ matrix.ruby }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - ruby: "2.6"
-            bundler: "2.1.4"
-          - ruby: "2.7"
-            bundler: "2.1.4"
-          - ruby: "3.0"
-            bundler: "2.5.6"
-          - ruby: "3.1"
-            bundler: "2.5.6"
-          - ruby: "3.2"
-            bundler: "2.5.6"
-          - ruby: "3.3"
-            bundler: "2.5.6"
-          - ruby: "3.4"
-            bundler: "2.5.6"
-          - ruby: "4.0"
-            bundler: "default"
+        ruby: ["2.6", "2.7", "3.0", "3.1", "3.2", "3.3", "3.4", "4.0"]
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -51,18 +36,35 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
-          bundler: ${{ matrix.bundler }}
-          bundler-cache: true
+          bundler: none
+          bundler-cache: false
 
-      - name: Compiling
+      - name: Compile and verify
         run: |
-          bundle install --jobs 4
+          set -euo pipefail
+          cd ext/mongory_ext
+          ruby extconf.rb
+          make -j"$(sysctl -n hw.ncpu)"
+          mkdir -p "../../lib/core/${{ matrix.ruby }}"
+          cp mongory_ext.bundle "../../lib/core/${{ matrix.ruby }}/mongory_ext.bundle"
+          cd ../..
 
-          echo "== Clean =="
-          bundle exec rake clean
+          bundle_file="lib/core/${{ matrix.ruby }}/mongory_ext.bundle"
+          arch_info="$(file "$bundle_file")"
+          echo "$arch_info"
+          case "${{ inputs.platform }}" in
+            x86_64-darwin) echo "$arch_info" | grep -q 'x86_64' ;;
+            arm64-darwin)  echo "$arch_info" | grep -q 'arm64' ;;
+            *) echo "Unexpected platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
 
-          echo "== Compile (native, current container platform) =="
-          bundle exec rake compile
+          if otool -L "$bundle_file" | grep -q 'libruby'; then
+            echo "ERROR: $bundle_file unexpectedly links libruby" >&2
+            otool -L "$bundle_file"
+            exit 1
+          fi
+
+          ruby -Ilib -rmongory -e 'raise "smoke failed" unless Mongory.compile(a: { "$gt" => 1 }).match?(a: 2)'
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -85,6 +87,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.2"
+          bundler: none
+          bundler-cache: false
 
       - name: Download artifact
         uses: actions/download-artifact@v4
@@ -92,33 +96,28 @@ jobs:
           pattern: compiled-${{ inputs.platform }}-*
           path: ./artifacts
 
-      - name: Install tree
-        run: |
-          brew update
-          brew install tree
-
-      - name: List artifacts
-        run: tree ./artifacts
-
-      - name: Move files to lib/core
-        run: |
-          echo $(find ./artifacts/**/*.bundle)
-          IFS=' ' read -r -a ruby_versions <<< "$RUBIES"
-          for ruby in "${ruby_versions[@]}"; do
-            mkdir -p lib/core/$ruby
-            mv -f ./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.bundle ./lib/core/$ruby/
-          done
-
-          tree ./lib/core
-
-      - name: Native build Gem
+      - name: Move files to lib/core and build gem
         env:
           RCD_PLATFORM: ${{ inputs.platform }}
           NATIVE_BUILD: 1
         run: |
+          set -euo pipefail
+          IFS=' ' read -r -a ruby_versions <<< "$RUBIES"
+          for ruby in "${ruby_versions[@]}"; do
+            mkdir -p "lib/core/$ruby"
+            mv -f "./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.bundle" "./lib/core/$ruby/mongory_ext.bundle"
+          done
+
           gem build mongory.gemspec
-          g=$(find *.gem)
-          echo $g
+          g=(*.gem)
+          test "${#g[@]}" -eq 1
+          gem unpack "${g[0]}" --target /tmp/verify-gem
+          unpacked="/tmp/verify-gem/${g[0]%.gem}"
+          for ruby in "${ruby_versions[@]}"; do
+            test -f "$unpacked/lib/core/$ruby/mongory_ext.bundle"
+          done
+          test ! -d "$unpacked/ext"
+          ls -lh "${g[0]}"
 
       - name: Upload gem to artifacts
         uses: actions/upload-artifact@v4

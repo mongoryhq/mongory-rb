@@ -11,18 +11,28 @@ permissions:
 
 jobs:
   linux-runners:
-    name: Linux – ${{ matrix.platform }}
+    name: Linux - ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - x86_64-linux-musl
-          - aarch64-linux-musl
-          - x86_64-linux
-          - aarch64-linux
+        include:
+          - platform: x86_64-linux
+            runner: ubuntu-22.04
+            libc: glibc
+          - platform: aarch64-linux
+            runner: ubuntu-22.04-arm
+            libc: glibc
+          - platform: x86_64-linux-musl
+            runner: ubuntu-22.04
+            libc: musl
+          - platform: aarch64-linux-musl
+            runner: ubuntu-22.04-arm
+            libc: musl
     uses: ./.github/workflows/_linux_cross_compile.yml
     with:
       platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+      libc: ${{ matrix.libc }}
 
   macos-runners:
     name: MacOS - ${{ matrix.platform }}
@@ -44,17 +54,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - x64-mingw32
-          - x64-mingw-ucrt
+        include:
+          - platform: x64-mingw32
+            rubies: '["3.0"]'
+          - platform: x64-mingw-ucrt
+            rubies: '["3.1","3.2","3.3","3.4","4.0"]'
     uses: ./.github/workflows/_windows_cross_compile.yml
     with:
       platform: ${{ matrix.platform }}
+      rubies: ${{ matrix.rubies }}
 
   release-gem:
     name: Release gem
     needs: [linux-runners, macos-runners, windows-runners]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:

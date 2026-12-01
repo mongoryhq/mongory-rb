@@ -66,6 +66,13 @@ elsif RbConfig::CONFIG['host_os'] !~ /mswin|mingw|android|haiku/
   $LOCAL_LIBS << ' -lpthread' unless $LIBS.include?('-lpthread') || $LOCAL_LIBS.include?('-lpthread')
 end
 
+portable_linux_link = ENV['MONGORY_PORTABLE_LINK'] == '1' && RbConfig::CONFIG['host_os'] =~ /linux/
+if portable_linux_link
+  # Precompiled Linux binaries resolve Ruby C-API symbols against whichever interpreter dlopens them,
+  # supporting both `--enable-shared` and `--disable-shared` host Rubies without `DT_NEEDED: libruby.so`.
+  scrub_flags_from_config!(%w(DLDFLAGS LDFLAGS LIBS), %w(-Wl,--no-undefined --no-undefined -Wl,-z,defs))
+end
+
 # Let mkmf generate rules by listing all sources and corresponding objects
 $INCFLAGS << ' -I.'
 $INCFLAGS << " -I#{File.join(core_src_dir, 'foundations')}"
@@ -95,6 +102,14 @@ if RbConfig::CONFIG['host_os'] =~ /darwin/
   LIBRUBYARG_STATIC =
   LIBRUBY =
   LIBS =
+  MAKE
+elsif portable_linux_link
+  mk << <<~'MAKE'
+  # --- portable linux: resolve Ruby symbols from the host process at dlopen time ---
+  LIBRUBYARG =
+  LIBRUBYARG_SHARED =
+  LIBRUBYARG_STATIC =
+  LIBRUBY =
   MAKE
 end
 

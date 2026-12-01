@@ -1,34 +1,25 @@
 name: _windows_cross_compile
+
 on:
   workflow_call:
     inputs:
       platform:
         required: true
         type: string
+      rubies:
+        required: true
+        type: string
 
 env:
   PLATFORM: ${{ inputs.platform }}
-  RUBIES: "3.0 3.1 3.2 3.3 3.4 4.0"
 
 jobs:
   c-extension-compile:
-    name: C Extension Compile RB ${{matrix.ruby}}
+    name: C Extension Compile RB ${{ matrix.ruby }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - ruby: "3.0"
-            bundler: "2.5.6"
-          - ruby: "3.1"
-            bundler: "2.5.6"
-          - ruby: "3.2"
-            bundler: "2.5.6"
-          - ruby: "3.3"
-            bundler: "2.5.6"
-          - ruby: "3.4"
-            bundler: "2.5.6"
-          - ruby: "4.0"
-            bundler: "default"
+        ruby: ${{ fromJson(inputs.rubies) }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +28,7 @@ jobs:
           submodules: recursive
 
       - name: Ensure submodules
+        shell: bash
         run: |
           git submodule sync --recursive
           git submodule update --init --recursive
@@ -44,22 +36,24 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
-          bundler: ${{ matrix.bundler }}
-          bundler-cache: true
+          bundler: none
+          bundler-cache: false
 
-      - name: Compiling
+      - name: Compile and verify
+        shell: bash
         run: |
-          bundle config set path vendor/bundle
-          bundle config set without "test"
-          bundle config set deployment false
-          bundle config set frozen false
-          bundle install --jobs 4
+          set -euo pipefail
+          ruby -e 'abort "platform mismatch: #{RUBY_PLATFORM}" unless RUBY_PLATFORM == ARGV[0]' "${{ inputs.platform }}"
+          cd ext/mongory_ext
+          ruby extconf.rb
+          make -j"$(nproc)"
+          mkdir -p "../../lib/core/${{ matrix.ruby }}"
+          cp mongory_ext.so "../../lib/core/${{ matrix.ruby }}/mongory_ext.so"
+          cd ../..
 
-          echo "== Clean =="
-          bundle exec rake clean
-
-          echo "== Compile (native, current container platform) =="
-          bundle exec rake compile
+          so="lib/core/${{ matrix.ruby }}/mongory_ext.so"
+          file "$so"
+          ruby -Ilib -rmongory -e 'raise "smoke failed" unless Mongory.compile(a: { "$gt" => 1 }).match?(a: 2)'
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -82,6 +76,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.2"
+          bundler: none
+          bundler-cache: false
 
       - name: Download artifact
         uses: actions/download-artifact@v4
@@ -89,32 +85,32 @@ jobs:
           pattern: compiled-${{ inputs.platform }}-*
           path: ./artifacts
 
-      - name: List artifacts
-        shell: pwsh
-        run: tree /F ./artifacts
-
-      - name: Move files to lib/core
+      - name: Move files to lib/core and build gem
         shell: bash
-        run: |
-          echo $(find -name "*.so")
-          IFS=' ' read -r -a ruby_versions <<< "$RUBIES"
-          for ruby in "${ruby_versions[@]}"; do
-            mkdir -p lib/core/$ruby
-            mv -f ./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.so ./lib/core/$ruby/
-          done
-
-      - name: List lib/core
-        shell: pwsh
-        run: tree /F ./lib/core
-
-      - name: Native build Gem
         env:
           RCD_PLATFORM: ${{ inputs.platform }}
           NATIVE_BUILD: 1
-        shell: pwsh
+          RUBIES_JSON: ${{ inputs.rubies }}
         run: |
+          set -euo pipefail
+          mapfile -t ruby_versions < <(ruby -rjson -e 'puts JSON.parse(ENV.fetch("RUBIES_JSON"))' | tr -d '\r')
+          for ruby in "${ruby_versions[@]}"; do
+            mkdir -p "lib/core/$ruby"
+            mv -f "./artifacts/compiled-$PLATFORM-$ruby/mongory_ext.so" "./lib/core/$ruby/mongory_ext.so"
+          done
+
           gem build mongory.gemspec
-          Get-ChildItem -Recurse -Filter *.gem | ForEach-Object { $_.FullName }
+          g=(*.gem)
+          test "${#g[@]}" -eq 1
+          mkdir -p ./verify-gem
+          gem unpack "${g[0]}" --target ./verify-gem
+          unpacked="./verify-gem/${g[0]%.gem}"
+          for ruby in "${ruby_versions[@]}"; do
+            test -f "$unpacked/lib/core/$ruby/mongory_ext.so"
+          done
+          test ! -d "$unpacked/ext"
+          rm -rf ./verify-gem
+          ls -lh "${g[0]}"
 
       - name: Upload gem to artifacts
         uses: actions/upload-artifact@v4

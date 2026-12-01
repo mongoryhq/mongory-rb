@@ -32,21 +32,13 @@ Gem::Specification.new do |spec|
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ['lib']
 
-  # C extension configuration
-  spec.extensions = ['ext/mongory_ext/extconf.rb']
-
-  # Ensure submodule files are included
-  spec.files += Dir['ext/mongory_ext/mongory-core/src/foundations/*.{c,h}']
-  spec.files += Dir['ext/mongory_ext/mongory-core/src/matchers/*.{c,h}']
-  spec.files += Dir['ext/mongory_ext/mongory-core/include/**/*.h']
-
-  # Include compiled native binaries when present (for native/platform gems)
-  spec.files += Dir['lib/**/*.{so,bundle,dll}']
-
-  # When building a native/platform gem, set platform to current
+  # When building a native/platform gem, ship only compiled ABI binaries and bound required_ruby_version
+  # so unsupported future Ruby minor versions cleanly fall back to the source gem.
   if ENV['NATIVE_BUILD'] == '1'
     plat = ENV['RCD_PLATFORM'].to_s
     spec.extensions = []
+    spec.files.reject! { |f| f.start_with?('ext/') }
+    spec.files += Dir['lib/core/*/*.{so,bundle,dll}']
     spec.platform =
       case plat
       when /x86_64-linux-musl/  then Gem::Platform.new('x86_64-linux-musl')
@@ -59,7 +51,16 @@ Gem::Specification.new do |spec|
       when /x86_64-darwin/      then Gem::Platform.new('x86_64-darwin')
       else                           Gem::Platform::CURRENT
       end
+    spec.required_ruby_version =
+      case plat
+      when /x64-mingw32/    then ['>= 3.0.0', '< 3.1.0']
+      when /x64-mingw-ucrt/ then ['>= 3.1.0', '< 4.1.0']
+      else                       ['>= 2.6.0', '< 4.1.0']
+      end
   else
     spec.extensions = ['ext/mongory_ext/extconf.rb']
+    spec.files += Dir['ext/mongory_ext/mongory-core/src/foundations/*.{c,h}']
+    spec.files += Dir['ext/mongory_ext/mongory-core/src/matchers/*.{c,h}']
+    spec.files += Dir['ext/mongory_ext/mongory-core/include/**/*.h']
   end
 end
