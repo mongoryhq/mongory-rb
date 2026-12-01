@@ -225,5 +225,26 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(matcher.match?(count: 10)).to be false
       expect { described_class.new(count: { '$divisibleBy' => 0 }) }.to raise_error(Mongory::TypeError)
     end
+
+    it 'handles missing nested parents without crashing when passing nil' do
+      seen = []
+      nil_matcher = Class.new(Mongory::Matchers::AbstractMatcher) do
+        define_method(:match) do |record|
+          seen << record
+          record.nil?
+        end
+      end
+      Object.const_set(:SpecNilCaptureMatcher, nil_matcher)
+      Mongory::Matchers.register(:nil_capture, '$nilCapture', SpecNilCaptureMatcher)
+
+      expect(described_class.new('a.b' => { '$divisibleBy' => 3 }).match?({})).to be false
+      expect(described_class.new('a.b' => { '$divisibleBy' => 3 }).match?('a' => 1)).to be false
+      capture = described_class.new('a.b' => { '$nilCapture' => true })
+      expect(capture.match?({})).to be true
+      expect(capture.match?('a' => 1)).to be true
+      expect(seen).to eq([nil, nil])
+    ensure
+      Object.send(:remove_const, :SpecNilCaptureMatcher) if Object.const_defined?(:SpecNilCaptureMatcher)
+    end
   end
 end

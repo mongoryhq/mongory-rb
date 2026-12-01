@@ -116,7 +116,8 @@ static mongory_matcher_custom_context *rb_mongory_custom_matcher_build(char *key
 
 static bool rb_mongory_custom_matcher_match(void *ruby_matcher, mongory_value *value) {
   VALUE matcher = (VALUE)ruby_matcher;
-  VALUE match_result = rb_funcall(matcher, rb_intern("match?"), 1, value->origin);
+  VALUE arg = (value != NULL) ? (VALUE)value->origin : Qnil;
+  VALUE match_result = rb_funcall(matcher, rb_intern("match?"), 1, arg);
   return RTEST(match_result);
 }
 
