@@ -316,4 +316,16 @@ RSpec.describe Mongory::Matcher, type: :model do
       unregister_spec_matcher(:nil_capture, '$nilCapture', :SpecNilCaptureMatcher)
     end
   end
+
+  describe 'native memory reporting' do
+    it 'reports C arena allocations via ObjectSpace.memsize_of' do
+      require 'objspace'
+
+      simple = described_class.new('age' => { '$gte' => 18 })
+      large_in = described_class.new('name' => { '$in' => Array.new(500) { |i| "item-#{i}" } })
+
+      expect(ObjectSpace.memsize_of(simple)).to be >= 4096
+      expect(ObjectSpace.memsize_of(large_in)).to be > 20_000
+    end
+  end
 end

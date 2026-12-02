@@ -29,6 +29,7 @@ rb_mongory_memory_pool_t *rb_mongory_memory_pool_new(void) {
   pool->owner = NULL;
   pool->next_scratch = NULL;
   pool->scratch_refs_ptr = NULL;
+  pool->gc_synced = false;
   free(base);
 
   return pool;

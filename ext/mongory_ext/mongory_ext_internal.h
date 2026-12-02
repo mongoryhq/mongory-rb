@@ -34,6 +34,7 @@ typedef struct rb_mongory_matcher_t {
   mongory_table *symbol_map;
   mongory_array *mark_list;
   VALUE ctx;
+  size_t reported_bytes;
   bool tracing;
 } rb_mongory_matcher_t;
 
@@ -42,6 +43,7 @@ struct rb_mongory_memory_pool_t {
   rb_mongory_matcher_t *owner;
   rb_mongory_memory_pool_t *next_scratch;
   VALUE *scratch_refs_ptr;
+  bool gc_synced;
 };
 
 typedef struct rb_mongory_table_t {
