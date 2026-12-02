@@ -29,10 +29,22 @@ rb_mongory_memory_pool_t *rb_mongory_memory_pool_new(void) {
   pool->owner = NULL;
   pool->next_scratch = NULL;
   pool->scratch_refs_ptr = NULL;
-  pool->gc_synced = false;
+  pool->reported_bytes = 0;
   free(base);
 
   return pool;
+}
+
+void rb_mongory_memory_pool_free(rb_mongory_memory_pool_t *pool) {
+  if (!pool) {
+    return;
+  }
+  if (pool->reported_bytes > 0) {
+    size_t prev = pool->reported_bytes;
+    pool->reported_bytes = 0;
+    rb_gc_adjust_memory_usage(-(ssize_t)prev);
+  }
+  pool->base.free(&pool->base);
 }
 
 void rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_message) {

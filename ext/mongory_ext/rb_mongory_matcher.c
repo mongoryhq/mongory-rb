@@ -37,30 +37,32 @@ static size_t rb_mongory_matcher_memsize(const void *ptr) {
   return ptr ? rb_mongory_matcher_native_bytes((const rb_mongory_matcher_t *)ptr) : 0;
 }
 
-static void rb_mongory_matcher_sync_gc_memory(rb_mongory_matcher_t *wrapper) {
-  if (!wrapper) return;
-  size_t current = wrapper->pool ? rb_mongory_matcher_native_bytes(wrapper) : 0;
-  if (current > wrapper->reported_bytes) {
-    size_t diff = current - wrapper->reported_bytes;
-    wrapper->reported_bytes = current;
-    rb_gc_adjust_memory_usage((ssize_t)diff);
-  } else if (wrapper->reported_bytes > current) {
-    size_t diff = wrapper->reported_bytes - current;
-    wrapper->reported_bytes = current;
-    rb_gc_adjust_memory_usage(-(ssize_t)diff);
+static inline void rb_mongory_pool_sync_gc_memory(rb_mongory_memory_pool_t *pool) {
+  if (!pool) return;
+  size_t current = mongory_memory_pool_total_bytes(&pool->base);
+  if (current != pool->reported_bytes) {
+    if (current > pool->reported_bytes) {
+      size_t diff = current - pool->reported_bytes;
+      pool->reported_bytes = current;
+      rb_gc_adjust_memory_usage((ssize_t)diff);
+    } else {
+      size_t diff = pool->reported_bytes - current;
+      pool->reported_bytes = current;
+      rb_gc_adjust_memory_usage(-(ssize_t)diff);
+    }
   }
 }
 
 static void rb_mongory_matcher_release_pools(rb_mongory_matcher_t *wrapper) {
   if (wrapper->pool) {
-    wrapper->pool->free(wrapper->pool);
+    rb_mongory_memory_pool_free((rb_mongory_memory_pool_t *)wrapper->pool);
     wrapper->pool = NULL;
   }
   while (wrapper->scratch_free_list) {
     rb_mongory_memory_pool_t *scratch = wrapper->scratch_free_list;
     wrapper->scratch_free_list = scratch->next_scratch;
     scratch->next_scratch = NULL;
-    scratch->base.free(&scratch->base);
+    rb_mongory_memory_pool_free(scratch);
   }
   wrapper->matcher = NULL;
   wrapper->condition = NULL;
@@ -68,7 +70,6 @@ static void rb_mongory_matcher_release_pools(rb_mongory_matcher_t *wrapper) {
   wrapper->symbol_map = NULL;
   wrapper->mark_list = NULL;
   wrapper->ctx = 0;
-  rb_mongory_matcher_sync_gc_memory(wrapper);
 }
 
 static rb_mongory_matcher_t *get_initialized_matcher(VALUE self) {
@@ -118,8 +119,8 @@ static VALUE rb_mongory_matcher_initialize(int argc, VALUE *argv, VALUE self) {
   rb_mongory_memory_pool_t *matcher_pool = rb_mongory_memory_pool_new();
   rb_mongory_memory_pool_t *scratch_pool = rb_mongory_memory_pool_new();
   if (!matcher_pool || !scratch_pool) {
-    if (matcher_pool) matcher_pool->base.free(&matcher_pool->base);
-    if (scratch_pool) scratch_pool->base.free(&scratch_pool->base);
+    if (matcher_pool) rb_mongory_memory_pool_free(matcher_pool);
+    if (scratch_pool) rb_mongory_memory_pool_free(scratch_pool);
     rb_raise(rb_mongory_e_error, "Failed to allocate matcher memory pools");
   }
   mongory_memory_pool *matcher_pool_base = &matcher_pool->base;
@@ -148,7 +149,8 @@ static VALUE rb_mongory_matcher_initialize(int argc, VALUE *argv, VALUE self) {
   }
 
   wrapper->matcher = matcher;
-  rb_mongory_matcher_sync_gc_memory(wrapper);
+  rb_mongory_pool_sync_gc_memory(matcher_pool);
+  rb_mongory_pool_sync_gc_memory(scratch_pool);
   RB_GC_GUARD(self);
   return self;
 }
@@ -251,12 +253,10 @@ static VALUE rb_mongory_scratch_release(VALUE arg) {
     scratch->base.reset(&scratch->base);
     scratch->next_scratch = lease->wrapper->scratch_free_list;
     lease->wrapper->scratch_free_list = scratch;
-    if (!scratch->gc_synced) {
-      scratch->gc_synced = true;
-      rb_mongory_matcher_sync_gc_memory(lease->wrapper);
-    }
+    rb_mongory_pool_sync_gc_memory(scratch);
+    rb_mongory_pool_sync_gc_memory((rb_mongory_memory_pool_t *)lease->wrapper->pool);
   } else {
-    scratch->base.free(&scratch->base);
+    rb_mongory_memory_pool_free(scratch);
   }
   return Qnil;
 }
