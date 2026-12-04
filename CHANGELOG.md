@@ -1,11 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [2.2.0] - 2026-12-04
+
+### Added
+- **`$nor` operator**: `$nor` via `mongory-core`, plus `QueryBuilder#nor`.
+- **Memory accounting**: native matchers report their pool memory to the Ruby GC (`TypedData` `dsize`).
 
 ### Changed
 - **`null` means explicit `nil` or a missing key (`mongory-spec v0.5.0`)**: `{ a: { '$eq' => nil } }` and `{ a: { '$in' => [nil] } }` now match a missing key, like `{ a: nil }`. `{ a: { '$ne' => nil } }` and `$nin` with `nil` no longer match a missing key, and on a path through an array they fail when any element lacks the key.
 - **Missing parents**: a nested field whose parent is missing or not a Hash or Array now counts as missing for every operator (for example `{ 'profile.address' => { '$present' => false } }` matches `{}`).
-- Synced the `ext/mongory_ext/mongory-core` submodule to the null-semantics change.
+- Bumped the `ext/mongory_ext/mongory-core` submodule to `v0.4.0`.
+- Dotted-key expansion is delegated to `mongory-core`.
+
+### Fixed
+- An explicit empty `$elemMatch` on an array field no longer matches an empty array.
+- Hardened GC/trace safety, custom matcher `NULL` values, and converter edge cases.
+
+### Packaging
+- Release builds true per-arch native gems and smoke-tests a clean-room install on all 8 platforms.
 
 ### Docs
 - README links the full [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md) page.
