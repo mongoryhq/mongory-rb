@@ -3,17 +3,24 @@
 ## [2.2.0] - 2026-12-04
 
 ### Added
-- **`$nor` operator**: `$nor` via `mongory-core`, plus `QueryBuilder#nor`.
+- **`$nor` operator** through `mongory-core`, plus `QueryBuilder#nor(*conditions)`.
 - **Memory accounting**: native matchers report their pool memory to the Ruby GC (`TypedData` `dsize`).
 
 ### Changed
-- **`null` means explicit `nil` or a missing key (`mongory-spec v0.5.0`)**: `{ a: { '$eq' => nil } }` and `{ a: { '$in' => [nil] } }` now match a missing key, like `{ a: nil }`. `{ a: { '$ne' => nil } }` and `$nin` with `nil` no longer match a missing key, and on a path through an array they fail when any element lacks the key.
-- **Missing parents**: a nested field whose parent is missing or not a Hash or Array now counts as missing for every operator (for example `{ 'profile.address' => { '$present' => false } }` matches `{}`).
-- Bumped the `ext/mongory_ext/mongory-core` submodule to `v0.4.0`.
-- Dotted-key expansion is delegated to `mongory-core`.
+- **`null` means explicit null or a missing key (`mongory-spec v0.5.0`)**: `'$eq' => nil` and a `nil` item in `$in` now match a missing key, like literal `nil`. `'$ne' => nil` and `$nin` with `nil` exclude missing keys and, on a path through an array, fail when any element lacks the key.
+- **Missing parents**: a nested field whose parent is missing or not an object now counts as missing for every operator (before, only `$exists: false` and literal `nil` did). For example `{ 'a.b' => { '$ne' => 7 } }` matches `{}` and `{ 'a' => 1 }`.
+- **Dotted-key expansion moved into `mongory-core`**: `KeyConverter` no longer splits keys in Ruby. `\.` escapes are handled the same way as in every other Mongory implementation.
+- **Operator priority weights** are tuned (via `mongory-core`) so cheap checks run before array scans. Results do not change, but `explain` / `trace` ordering may.
+- Synced the `ext/mongory_ext/mongory-core` submodule to `v0.4.0`.
+
+### Removed
+- `Mongory::Converters::Converted::Hash#deep_merge` (use `#deep_merge!` on a `dup`). With ActiveSupport loaded, `deep_merge` now falls back to the ActiveSupport implementation.
+- `Mongory::Utils::Context#to_hash`.
+- Unused converter hooks in the C extension.
 
 ### Fixed
-- An explicit empty `$elemMatch` on an array field no longer matches an empty array.
+
+- **Empty `$elemMatch` on array fields**: `{ 'tags' => { '$elemMatch' => {} } }` matched `{ 'tags' => [] }`. An explicit `$elemMatch` now always needs an element, even when its condition is empty, as the top-level form already did.
 - Hardened GC/trace safety, custom matcher `NULL` values, and converter edge cases.
 
 ### Packaging
@@ -21,6 +28,10 @@
 
 ### Docs
 - README links the full [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md) page.
+
+### Internal
+- Custom matcher lookup uses `mongory-core`'s `extern_ctx` ABI, and a redundant GC mark was dropped.
+- Stdlib `Coverage` gate at 95%, plus `diff-cover` on new code.
 
 ## [2.1.1] - 2026-11-25
 
