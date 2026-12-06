@@ -56,9 +56,6 @@ void rb_mongory_error_handling(mongory_memory_pool *pool, const char *error_mess
 }
 
 void Init_mongory_ext(void) {
-  // Initialize mongory core
-  mongory_init();
-
   rb_gc_register_address(&rb_mongory_m_mongory);
   rb_gc_register_address(&rb_mongory_m_matchers);
   rb_gc_register_address(&rb_mongory_c_matcher);
