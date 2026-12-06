@@ -327,5 +327,18 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(ObjectSpace.memsize_of(simple)).to be >= 4096
       expect(ObjectSpace.memsize_of(large_in)).to be > 20_000
     end
+
+    it 'drops oversized scratch pools after matching large outlier records' do
+      require 'objspace'
+
+      matcher = described_class.new('items' => { '$elemMatch' => { 'id' => 42 } })
+      oversized = { 'items' => Array.new(8_000) { |i| { 'id' => i + 100 } } }
+
+      expect(matcher.match?(oversized)).to be(false)
+      expect(ObjectSpace.memsize_of(matcher)).to be < 100_000
+
+      expect(matcher.match?('items' => [{ 'id' => 42 }])).to be(true)
+      expect(ObjectSpace.memsize_of(matcher)).to be < 100_000
+    end
   end
 end

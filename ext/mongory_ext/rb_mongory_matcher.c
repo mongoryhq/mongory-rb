@@ -240,6 +240,8 @@ static rb_mongory_scratch_lease_t rb_mongory_scratch_acquire(rb_mongory_matcher_
   return lease;
 }
 
+#define RB_MONGORY_SCRATCH_MAX_RETAIN_BYTES (1024u * 1024u)
+
 static VALUE rb_mongory_scratch_release(VALUE arg) {
   rb_mongory_scratch_lease_t *lease = (rb_mongory_scratch_lease_t *)arg;
   rb_mongory_memory_pool_t *scratch = lease->scratch;
@@ -249,11 +251,16 @@ static VALUE rb_mongory_scratch_release(VALUE arg) {
   lease->scratch = NULL;
   scratch->scratch_refs_ptr = NULL;
   if (lease->wrapper && lease->wrapper->pool == lease->owner_pool) {
-    scratch->base.error = NULL;
-    scratch->base.reset(&scratch->base);
-    scratch->next_scratch = lease->wrapper->scratch_free_list;
-    lease->wrapper->scratch_free_list = scratch;
-    rb_mongory_pool_sync_gc_memory(scratch);
+    if (mongory_memory_pool_total_bytes(&scratch->base) > RB_MONGORY_SCRATCH_MAX_RETAIN_BYTES) {
+      // Drop oversized outlier scratch pools rather than pinning megabytes on a long-lived Matcher.
+      rb_mongory_memory_pool_free(scratch);
+    } else {
+      scratch->base.error = NULL;
+      scratch->base.reset(&scratch->base);
+      scratch->next_scratch = lease->wrapper->scratch_free_list;
+      lease->wrapper->scratch_free_list = scratch;
+      rb_mongory_pool_sync_gc_memory(scratch);
+    }
     rb_mongory_pool_sync_gc_memory((rb_mongory_memory_pool_t *)lease->wrapper->pool);
   } else {
     rb_mongory_memory_pool_free(scratch);
