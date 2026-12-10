@@ -9,6 +9,7 @@ gem 'rake', '~> 13.0'
 
 group :test do
   gem 'base64'
+  gem 'benchmark'
   gem 'ostruct'
   gem 'rspec', '~> 3.0'
   gem 'rubocop', '~> 1.28.2'
