@@ -13,6 +13,7 @@ group :test do
   gem 'ostruct'
   gem 'rspec', '~> 3.0'
   gem 'rubocop', '~> 1.28.2'
+  gem 'rubocop-ast', '~> 1.30.0'
   gem 'rubocop-rspec', '~> 2.10.0'
 end
 
