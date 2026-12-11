@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.2.1] - 2026-12-12
+
+### Performance & Memory
+- **Synced `ext/mongory_ext/mongory-core` submodule to `v0.5.0`**: smaller initial arena chunks (512 B), independent large nodes for oversized allocations, flat `composite->children` arrays, and staticized builtin operator mapping (no `mongory_init` call needed).
+- **Oversized scratch pool eviction**: drop per-thread scratch pools above 1 MiB on release instead of retaining peak spike memory across matches.
+
+### Development & CI
+- Untracked `Gemfile.lock` so gem development and CI do not pin an outdated Bundler version.
+- Added `benchmark` to the `:test` group for Ruby 4.0 and pinned `rubocop-ast` (`~> 1.30.0`) for Ruby 2.7 compatibility.
+
 ## [2.2.0] - 2026-12-04
 
 ### Added
