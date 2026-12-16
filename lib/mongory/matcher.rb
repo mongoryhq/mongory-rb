@@ -42,6 +42,22 @@ module Mongory
     #   @return [Utils::Context] the context
     #   @note This method is implemented in the C extension
 
+    # Returns a human-readable execution plan string without writing to STDOUT.
+    #
+    # @return [String]
+    def explain_str
+      Utils::TreeRenderer.format_explain(explain_tree)
+    end
+
+    # Evaluates `record` and returns a formatted trace tree string without writing to STDOUT.
+    #
+    # @param record [Object] the record to trace against
+    # @param colorful [Boolean] whether to colorize status labels
+    # @return [String]
+    def trace_str(record, colorful: true)
+      Utils::TreeRenderer.format_trace(trace_tree(record), colorful: colorful)
+    end
+
     # @return [Proc] a Proc that performs the matching operation
     def to_proc
       Proc.new { |record| match?(record) }

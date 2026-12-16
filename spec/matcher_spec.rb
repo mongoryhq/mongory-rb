@@ -29,46 +29,53 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(custom_matcher.match?(user: %w(guest admin))).to be false
     end
 
-    it 'returns structured Hashes from explain_tree and trace_tree and prints them in explain and trace' do
+    it 'returns structured Hashes from explain_tree and trace_tree and formats/prints them' do
       explain = matcher.explain_tree
       expect(explain).to be_a(Hash)
-      expect(explain[:name]).to eq('Field')
+      expect(explain[:kind]).to eq('field')
       expect(explain[:field]).to eq('name')
-      expect(explain[:condition]).to eq('John')
+      expect(explain[:label]).to eq('Field("name")')
+      expect(explain[:priority]).to be_a(Numeric)
       expect(explain[:children]).to be_an(Array)
-      expect { matcher.explain }.to output(/Field: "name"/).to_stdout
+      expect(matcher.explain_str).to include('name')
+      expect { matcher.explain }.to output(/name/).to_stdout
 
       trace = matcher.trace_tree(name: 'John')
       expect(trace).to be_a(Hash)
-      expect(trace[:result]).to eq(:pass)
-      expect(trace[:record]).to eq(name: 'John')
+      expect(trace[:status]).to eq('pass')
+      expect(trace[:value]).to eq(name: 'John')
+      expect(matcher.trace_str({ name: 'John' }, colorful: false)).to include('Matched')
+      expect(matcher.trace_str({ name: 'Mary' }, colorful: false)).to include('Mismatch')
       expect { expect(matcher.trace(name: 'John')).to be true }.to output(/Matched/).to_stdout
     end
 
-    it 'recursively marks short-circuited branches as :skip in trace_tree' do
+    it 'recursively marks short-circuited branches as skip in trace_tree' do
       records = [{ 'status' => 'inactive', 'age' => 20 }, { 'status' => 'active', 'age' => 25 }]
       builder = records.mongory.where('status' => 'active', 'age' => { '$gte' => 18 })
 
       explain = builder.explain_tree
       expect(explain).to be_a(Hash)
       expect(explain[:children]).to be_an(Array)
+      expect(builder.explain_str).to include('status')
       expect { builder.explain }.to output(/status/).to_stdout
 
       trees = builder.trace_tree
       expect(trees).to be_an(Array)
       expect(trees.length).to eq(2)
-      expect(trees[0][:result]).to eq(:fail)
-      expect(trees[1][:result]).to eq(:pass)
+      expect(trees[0][:status]).to eq('fail')
+      expect(trees[1][:status]).to eq('pass')
 
       skipped_nodes = []
       collect_skips = lambda do |node|
-        skipped_nodes << node if node[:result] == :skip
+        skipped_nodes << node if node[:status] == 'skip'
         (node[:children] || []).each { |child| collect_skips.call(child) }
       end
       collect_skips.call(trees[0])
       expect(skipped_nodes.length).to be >= 2
-      expect(skipped_nodes.all? { |n| n[:result] == :skip }).to be true
+      expect(skipped_nodes.all? { |n| n[:status] == 'skip' }).to be true
 
+      expect(builder.trace_str(colorful: false)).to include('Skipped')
+      expect(builder.trace_str(colorful: false)).to include('Mismatch')
       expect { builder.trace { |_r| nil } }.to output(/Skipped/).to_stdout
     end
   end
@@ -114,7 +121,7 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect { matcher.clone }.to raise_error(TypeError, /can't copy/)
     end
 
-    it 'accepts bare hash conditions and context keyword across Ruby versions' do
+    it 'accepts bare hash conditions, context, max_depth, and max_nodes keywords' do
       ctx = Mongory::Utils::Context.new
       with_ctx = described_class.new({ name: 'John' }, context: ctx)
       bare_ctx_field = described_class.new(context: 'admin')
@@ -123,6 +130,12 @@ RSpec.describe Mongory::Matcher, type: :model do
       expect(with_ctx.match?(name: 'John')).to be true
       expect(bare_ctx_field.match?(context: 'admin')).to be true
       expect { described_class.new({ name: 'John' }, unknown: 1) }.to raise_error(ArgumentError, /unknown keyword/)
+      expect do
+        described_class.new({ a: { '$not' => { '$not' => { '$eq' => 1 } } } }, max_depth: 1)
+      end.to raise_error(Mongory::Error)
+      expect do
+        described_class.new({ a: 1, b: 2, c: 3 }, max_nodes: 2)
+      end.to raise_error(Mongory::Error)
     end
   end
 
@@ -205,7 +218,7 @@ RSpec.describe Mongory::Matcher, type: :model do
 
       expect { matcher.trace_tree(score: boom_record, tag: 'ok') }.to raise_error(RuntimeError, 'boom trace')
       expect(matcher.match?(score: 8, tag: 'ok')).to be true
-      expect(matcher.trace_tree(score: 8, tag: 'ok')[:result]).to eq(:pass)
+      expect(matcher.trace_tree(score: 8, tag: 'ok')[:status]).to eq('pass')
     end
 
     it 'survives GC.stress during DataConverter evaluation and preserves regex explain_tree' do
@@ -265,6 +278,9 @@ RSpec.describe Mongory::Matcher, type: :model do
       matcher = described_class.new(:count.divisible_by => 3)
       expect(matcher.match?(count: 9)).to be true
       expect(matcher.match?(count: 10)).to be false
+      leaf = matcher.explain_tree[:children].first
+      expect(leaf[:kind]).to eq('custom')
+      expect(leaf[:operator]).to eq('$divisibleBy')
       expect { described_class.new(count: { '$divisibleBy' => 0 }) }.to raise_error(Mongory::TypeError)
     end
 

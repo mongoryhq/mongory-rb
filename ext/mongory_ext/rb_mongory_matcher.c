@@ -9,7 +9,8 @@
 static void rb_mongory_matcher_mark(void *ptr);
 static void rb_mongory_matcher_free(void *ptr);
 static size_t rb_mongory_matcher_memsize(const void *ptr);
-static void rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, VALUE *argv);
+static bool rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, VALUE *argv,
+                                          mongory_matcher_options *opts_out);
 
 static const rb_data_type_t rb_mongory_matcher_type = {
   .wrap_struct_name = "mongory_matcher",
@@ -135,9 +136,11 @@ static VALUE rb_mongory_matcher_initialize(int argc, VALUE *argv, VALUE self) {
   }
   matcher_pool->owner = wrapper;
   scratch_pool->owner = wrapper;
-  rb_mongory_matcher_parse_argv(wrapper, argc, argv);
+  mongory_matcher_options opts;
+  bool has_opts = rb_mongory_matcher_parse_argv(wrapper, argc, argv, &opts);
 
-  mongory_matcher *matcher = mongory_matcher_new(matcher_pool_base, wrapper->condition, (void *)wrapper->ctx);
+  mongory_matcher *matcher = mongory_matcher_new_with_options(matcher_pool_base, wrapper->condition,
+                                                              (void *)wrapper->ctx, has_opts ? &opts : NULL);
   if (matcher_pool_base->error || !matcher) {
     char err_msg[256];
     snprintf(err_msg, sizeof(err_msg), "%s",
@@ -161,7 +164,23 @@ static VALUE rb_mongory_matcher_initialize_copy(VALUE self, VALUE orig) {
   rb_raise(rb_eTypeError, "can't copy %s", rb_obj_classname(self));
 }
 
-static void rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, VALUE *argv) {
+static bool rb_mongory_parse_limit_kwarg(VALUE val, const char *name, size_t *out) {
+  if (val == Qundef || NIL_P(val)) {
+    return false;
+  }
+  if (!RB_INTEGER_TYPE_P(val)) {
+    rb_raise(rb_mongory_e_type_error, "%s must be a non-negative Integer", name);
+  }
+  long long v = NUM2LL(val);
+  if (v < 0) {
+    rb_raise(rb_mongory_e_type_error, "%s must be a non-negative Integer", name);
+  }
+  *out = (size_t)v;
+  return true;
+}
+
+static bool rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, VALUE *argv,
+                                          mongory_matcher_options *opts_out) {
   VALUE condition, kw_hash;
   if (argc == 1) {
     // In Ruby 3.0+, a single bare hash like `Matcher.new(name: 'John')` is marked
@@ -171,15 +190,23 @@ static void rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, 
   } else {
     rb_scan_args(argc, argv, "1:", &condition, &kw_hash);
   }
-  const ID ctx_id[1] = { rb_intern("context") };
-  VALUE kw_vals[1] = { Qundef };
+  const ID kw_ids[3] = { rb_intern("context"), rb_intern("max_depth"), rb_intern("max_nodes") };
+  VALUE kw_vals[3] = { Qundef, Qundef, Qundef };
   if (kw_hash != Qnil) {
-    rb_get_kwargs(kw_hash, ctx_id, 0, 1, kw_vals);
+    rb_get_kwargs(kw_hash, kw_ids, 0, 3, kw_vals);
   }
   if (kw_vals[0] != Qundef) {
     self->ctx = kw_vals[0];
   } else {
     self->ctx = rb_funcall(rb_mongory_c_matcher_context, rb_intern("new"), 0);
+  }
+  *opts_out = mongory_matcher_options_default();
+  bool has_opts = false;
+  if (rb_mongory_parse_limit_kwarg(kw_vals[1], "max_depth", &opts_out->max_depth)) {
+    has_opts = true;
+  }
+  if (rb_mongory_parse_limit_kwarg(kw_vals[2], "max_nodes", &opts_out->max_nodes)) {
+    has_opts = true;
   }
   VALUE converted_condition = rb_funcall(rb_mongory_condition_converter, rb_intern("convert"), 1, condition);
   self->condition = rb_to_mongory_value_deep(self->pool, converted_condition);
@@ -189,6 +216,7 @@ static void rb_mongory_matcher_parse_argv(rb_mongory_matcher_t *self, int argc, 
   }
   self->mark_list->push(self->mark_list, self->condition);
   RB_GC_GUARD(converted_condition);
+  return has_opts;
 }
 
 typedef struct {
@@ -358,17 +386,29 @@ static VALUE rb_mongory_tree_node_to_rb(mongory_value *node_val) {
   mongory_table *node = node_val->data.t;
   VALUE hash = rb_hash_new();
 
-  mongory_value *name_val = node->get(node, "name");
-  if (name_val && name_val->type == MONGORY_TYPE_STRING) {
-    rb_hash_aset(hash, ID2SYM(rb_intern("name")), rb_utf8_str_new_cstr(name_val->data.s ? name_val->data.s : ""));
+  mongory_value *kind_val = node->get(node, "kind");
+  if (kind_val && kind_val->type == MONGORY_TYPE_STRING) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("kind")), rb_utf8_str_new_cstr(kind_val->data.s ? kind_val->data.s : ""));
   }
 
-  mongory_value *cond_val = node->get(node, "condition");
-  rb_hash_aset(hash, ID2SYM(rb_intern("condition")), rb_mongory_value_to_rb(cond_val));
+  mongory_value *label_val = node->get(node, "label");
+  if (label_val && label_val->type == MONGORY_TYPE_STRING) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("label")), rb_utf8_str_new_cstr(label_val->data.s ? label_val->data.s : ""));
+  }
 
   mongory_value *priority_val = node->get(node, "priority");
   if (priority_val && priority_val->type == MONGORY_TYPE_DOUBLE) {
     rb_hash_aset(hash, ID2SYM(rb_intern("priority")), DBL2NUM(priority_val->data.d));
+  }
+
+  mongory_value *order_val = node->get(node, "order");
+  if (order_val && order_val->type == MONGORY_TYPE_INT) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("order")), LL2NUM((long long)order_val->data.i));
+  }
+
+  mongory_value *op_val = node->get(node, "operator");
+  if (op_val && op_val->type == MONGORY_TYPE_STRING && op_val->data.s) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("operator")), rb_utf8_str_new_cstr(op_val->data.s));
   }
 
   mongory_value *field_val = node->get(node, "field");
@@ -376,14 +416,29 @@ static VALUE rb_mongory_tree_node_to_rb(mongory_value *node_val) {
     rb_hash_aset(hash, ID2SYM(rb_intern("field")), rb_utf8_str_new_cstr(field_val->data.s));
   }
 
-  mongory_value *record_val = node->get(node, "record");
-  if (record_val) {
-    rb_hash_aset(hash, ID2SYM(rb_intern("record")), rb_mongory_value_to_rb(record_val));
+  mongory_value *status_val = node->get(node, "status");
+  if (status_val && status_val->type == MONGORY_TYPE_STRING && status_val->data.s) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("status")), rb_utf8_str_new_cstr(status_val->data.s));
   }
 
-  mongory_value *result_val = node->get(node, "result");
-  if (result_val && result_val->type == MONGORY_TYPE_STRING && result_val->data.s) {
-    rb_hash_aset(hash, ID2SYM(rb_intern("result")), ID2SYM(rb_intern(result_val->data.s)));
+  mongory_value *exists_val = node->get(node, "exists");
+  if (exists_val && exists_val->type == MONGORY_TYPE_BOOL) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("exists")), exists_val->data.b ? Qtrue : Qfalse);
+  }
+
+  mongory_value *val = node->get(node, "value");
+  if (val) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("value")), rb_mongory_value_to_rb(val));
+  }
+
+  mongory_value *vtxt_val = node->get(node, "value_text");
+  if (vtxt_val && vtxt_val->type == MONGORY_TYPE_STRING && vtxt_val->data.s) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("value_text")), rb_utf8_str_new_cstr(vtxt_val->data.s));
+  }
+
+  mongory_value *detail_val = node->get(node, "detail");
+  if (detail_val && detail_val->type == MONGORY_TYPE_STRING && detail_val->data.s) {
+    rb_hash_aset(hash, ID2SYM(rb_intern("detail")), rb_utf8_str_new_cstr(detail_val->data.s));
   }
 
   mongory_value *children_val = node->get(node, "children");
@@ -491,9 +546,10 @@ static VALUE rb_mongory_matcher_trace(VALUE self, VALUE data) {
     return Qfalse;
   }
   rb_funcall(rb_mongory_tree_renderer_module(), rb_intern("print_trace"), 1, tree);
-  VALUE res = rb_hash_aref(tree, ID2SYM(rb_intern("result")));
+  VALUE status = rb_hash_aref(tree, ID2SYM(rb_intern("status")));
+  bool passed = RB_TYPE_P(status, T_STRING) && RSTRING_LEN(status) == 4 && memcmp(RSTRING_PTR(status), "pass", 4) == 0;
   RB_GC_GUARD(tree);
-  return res == ID2SYM(rb_intern("pass")) ? Qtrue : Qfalse;
+  return passed ? Qtrue : Qfalse;
 }
 
 // Mongory::Matcher#condition

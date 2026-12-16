@@ -85,8 +85,8 @@ RSpec.describe 'Mongory fuzzing' do
         rec = random_record(rng)
         res = matcher.match?(rec)
         trace = matcher.trace_tree(rec)
-        expected = res ? :pass : :fail
-        expect(trace[:result]).to eq(expected), "iter=#{i} cond=#{cond.inspect} rec=#{rec.inspect}"
+        expected = res ? 'pass' : 'fail'
+        expect(trace[:status]).to eq(expected), "iter=#{i} cond=#{cond.inspect} rec=#{rec.inspect}"
       end
 
       GC.start if (i % 250).zero?
@@ -108,7 +108,7 @@ RSpec.describe 'Mongory fuzzing' do
       expect(matcher.explain_tree).to be_a(Hash)
       res = matcher.match?(rec)
       trace = matcher.trace_tree(rec)
-      expect(trace[:result]).to eq(res ? :pass : :fail), "hostile iter=#{i} cond=#{cond.inspect} rec=#{rec.inspect}"
+      expect(trace[:status]).to eq(res ? 'pass' : 'fail'), "hostile iter=#{i} cond=#{cond.inspect} rec=#{rec.inspect}"
     end
   end
 end

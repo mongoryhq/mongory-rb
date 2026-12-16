@@ -79,9 +79,12 @@ module Mongory
   #   Mongory.query(records).where(:age.gte => 18).pluck(:name)
   #
   # @param records [Enumerable] any enumerable object (Array, AR::Relation, etc.)
+  # @param context [Utils::Context] optional query context
+  # @param max_depth [Integer, nil] optional per-compile depth limit
+  # @param max_nodes [Integer, nil] optional per-compile node limit
   # @return [QueryBuilder] a new query builder
-  def self.query(records)
-    QueryBuilder.new(records)
+  def self.query(records, context: Utils::Context.new, max_depth: nil, max_nodes: nil)
+    QueryBuilder.new(records, context: context, max_depth: max_depth, max_nodes: max_nodes)
   end
 
   singleton_class.alias_method :build_query, :query
@@ -92,13 +95,25 @@ module Mongory
   #   ADULT = Mongory.compile(:age.gte => 18)
   #   ADULT.match?(age: 20) #=> true
   #
-  # @param condition [Hash] the query condition
   # @return [Matcher] a new compiled matcher
-  def self.compile(condition)
-    Matcher.new(condition)
+  def self.compile(*args, **kwargs)
+    return Matcher.new(kwargs) if args.empty? && !kwargs.empty?
+    return Matcher.new(*args) if kwargs.empty?
+
+    Matcher.new(*args, **kwargs)
   end
 
   singleton_class.alias_method :build_matcher, :compile
+
+  # One-shot convenience helper: compiles `condition` and evaluates `record`.
+  #
+  # @param condition [Hash] the query condition
+  # @param record [Object] the record to evaluate
+  # @return [Boolean]
+  def self.match?(condition, record, **options)
+    matcher = options.empty? ? Matcher.new(condition) : Matcher.new(condition, **options)
+    matcher.match?(record)
+  end
 
   # Registers a class to support `.mongory` query DSL.
   # This injects a `#mongory` method into the given class.
@@ -106,7 +121,7 @@ module Mongory
   # @param klass [Class] the class to register (e.g., Array, ActiveRecord::Relation)
   # @return [void]
   def self.register(klass)
-    klass.include(ClassExtention)
+    klass.include(ClassExtension)
   end
 
   # Enables symbol snippets like `:age.gte` or `:name.regex`
@@ -122,7 +137,7 @@ module Mongory
   # Adds a `#mongory` method to the target class via inclusion.
   #
   # Typically used internally by `Mongory.register(...)`.
-  module ClassExtention
+  module ClassExtension
     # Returns a query builder scoped to `self`.
     #
     # @return [QueryBuilder]
@@ -130,6 +145,9 @@ module Mongory
       Mongory.build_query(self)
     end
   end
+
+  # Backward-compatible alias for the original misspelled constant name.
+  ClassExtention = ClassExtension
 end
 
 abi = RUBY_VERSION.split('.').first(2).join('.')

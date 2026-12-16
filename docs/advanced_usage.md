@@ -34,7 +34,7 @@ posts.mongory
   .where('tags.-1' => 'featured')    # Matches if last tag is 'featured'
 
 # Since Matcher provide `to_proc` method, you could treat Matcher as a block
-matcher = Mongory::QueryMatcher.new({
+matcher = Mongory::Matcher.new({
   :tags.elem_match => { :name => 'ruby', :priority.gt => 5 },
   :comments.every => { :approved => true }
 })

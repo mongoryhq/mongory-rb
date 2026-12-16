@@ -24,10 +24,10 @@ module Mongory
         case target
         when String, Integer, Hash, Array
           target
-        when Symbol, Date
-          target.to_s
         when Time, DateTime
           target.iso8601
+        when Symbol, Date
+          target.to_s
         else
           super_convert(target)
         end

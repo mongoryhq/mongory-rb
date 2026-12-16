@@ -2,42 +2,91 @@
 
 module Mongory
   module Utils
-    # Renders structured explain_tree and trace_tree Hash structures to STDOUT.
+    # Formats and prints structured explain_tree and trace_tree Hash structures.
     module TreeRenderer
-      RESULT_LABELS = {
-        pass: 'Matched',
-        fail: 'Dismatch',
-        skip: 'Skipped'
+      STATUS_LABELS = {
+        'pass' => 'Matched',
+        'fail' => 'Mismatch',
+        'skip' => 'Skipped'
       }.freeze
 
-      COLOR_RESULT_LABELS = {
-        pass: "\e[30;42mMatched\e[0m",
-        fail: "\e[30;41mDismatch\e[0m",
-        skip: "\e[30;43mSkipped\e[0m"
+      COLOR_STATUS_LABELS = {
+        'pass' => "\e[30;42mMatched\e[0m",
+        'fail' => "\e[30;41mMismatch\e[0m",
+        'skip' => "\e[30;43mSkipped\e[0m"
       }.freeze
 
       module_function
 
+      # Formats a structured explain_tree Hash into a human-readable tree String.
+      #
+      # @param node [Hash, nil] root explain_tree node
+      # @return [String] formatted explain tree
+      def format_explain(node)
+        return '' unless node
+
+        lines = []
+        collect_explain_lines(node, '', is_last: true, is_root: true, lines: lines)
+        lines.join("\n")
+      end
+
       # Prints a structured explain_tree Hash to STDOUT.
       #
       # @param node [Hash] root explain_tree node
-      # @param prefix [String] indentation prefix
-      # @param is_last [Boolean] whether node is last sibling
-      # @param is_root [Boolean] whether node is root
       # @return [void]
-      def print_explain(node, prefix = '', is_last: true, is_root: true)
+      def print_explain(node)
         return unless node
 
+        puts format_explain(node)
+        nil
+      end
+
+      # Formats a structured trace_tree Hash into a human-readable trace String.
+      #
+      # @param node [Hash, nil] root trace_tree node
+      # @param colorful [Boolean] whether to colorize status labels
+      # @return [String] formatted trace tree
+      def format_trace(node, colorful: true)
+        return '' unless node
+
+        lines = []
+        collect_trace_lines(node, 0, colorful: colorful, lines: lines)
+        lines.join("\n")
+      end
+
+      # Prints a structured trace_tree Hash to STDOUT.
+      #
+      # @param node [Hash] root trace_tree node
+      # @param level [Integer] indentation depth
+      # @param colorful [Boolean] whether to colorize status labels
+      # @return [void]
+      def print_trace(node, level = 0, colorful: true)
+        return unless node
+
+        lines = []
+        collect_trace_lines(node, level, colorful: colorful, lines: lines)
+        puts lines.join("\n")
+        nil
+      end
+
+      def collect_explain_lines(node, prefix, is_last:, is_root:, lines:)
         connector = explain_connector(is_root: is_root, is_last: is_last)
-        puts "#{prefix}#{connector}#{explain_title(node)}"
+        lines << "#{prefix}#{connector}#{node[:label]}"
 
         children = node[:children] || []
         next_prefix = explain_next_prefix(prefix, is_root: is_root, is_last: is_last)
         last_index = children.length - 1
         children.each_with_index do |child, index|
-          print_explain(child, next_prefix, is_last: index == last_index, is_root: false)
+          collect_explain_lines(child, next_prefix, is_last: index == last_index, is_root: false, lines: lines)
         end
-        nil
+      end
+
+      def collect_trace_lines(node, level, colorful:, lines:)
+        indent = '  ' * level
+        lines << "#{indent}#{trace_line(node, colorful: colorful)}"
+        (node[:children] || []).each do |child|
+          collect_trace_lines(child, level + 1, colorful: colorful, lines: lines)
+        end
       end
 
       def explain_connector(is_root:, is_last:)
@@ -52,46 +101,21 @@ module Mongory
         "#{prefix}#{is_last ? '   ' : '│  '}"
       end
 
-      # Prints a structured trace_tree Hash to STDOUT.
-      #
-      # @param node [Hash] root trace_tree node
-      # @param level [Integer] indentation depth
-      # @param colorful [Boolean] whether to colorize result labels
-      # @return [void]
-      def print_trace(node, level = 0, colorful: true)
-        return unless node
-
-        indent = '  ' * level
-        puts "#{indent}#{trace_line(node, colorful: colorful)}"
-        (node[:children] || []).each do |child|
-          print_trace(child, level + 1, colorful: colorful)
-        end
-        nil
-      end
-
-      def explain_title(node)
-        if node.key?(:field)
-          "Field: #{node[:field].inspect}, to match: #{node[:condition].inspect}"
-        else
-          "#{node[:name]}: #{node[:condition].inspect}"
-        end
-      end
-
       def trace_line(node, colorful: true)
-        result = node[:result]
-        labels = colorful ? COLOR_RESULT_LABELS : RESULT_LABELS
-        res_label = labels.fetch(result, result.to_s)
-        parts = ["#{node[:name]}: #{res_label}"]
-        parts << "field: #{node[:field].inspect}" if node.key?(:field)
-        parts << "condition: #{node[:condition].inspect}"
-        parts << "record: #{format_record(node)}" unless result == :skip
-        parts.join(', ')
+        status = node[:status].to_s
+        labels = colorful ? COLOR_STATUS_LABELS : STATUS_LABELS
+        res_label = labels.fetch(status, status)
+        label = node[:label]
+        return "[#{res_label}] #{label}" if status == 'skip'
+
+        value_text = node.key?(:value_text) ? node[:value_text] : format_value(node)
+        "[#{res_label}] #{label} | value=#{value_text}"
       end
 
-      def format_record(node)
-        return 'Nothing' unless node.key?(:record)
+      def format_value(node)
+        return '<missing>' unless node.key?(:value)
 
-        node[:record].inspect
+        node[:value].inspect
       end
     end
   end

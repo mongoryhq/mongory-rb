@@ -47,7 +47,7 @@ RSpec.describe 'mongory-spec conformance' do
                 expected = record['expected']
                 expect(matcher.match?(record['data'])).to be(expected)
                 trace = matcher.trace_tree(record['data'])
-                expect(trace[:result]).to eq(expected ? :pass : :fail)
+                expect(trace[:status]).to eq(expected ? 'pass' : 'fail')
               end
             end
           end

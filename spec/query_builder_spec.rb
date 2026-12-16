@@ -305,6 +305,38 @@ RSpec.describe Mongory::QueryBuilder do
         expect(subject.count).to eq 4
       end
     end
+
+    it 'applies limit lazily after chained where conditions without eagerly consuming Enumerators' do
+      yielded = 0
+      stream = Enumerator.new do |y|
+        records.each do |rec|
+          yielded += 1
+          y << rec
+        end
+      end
+
+      qb = described_class.new(stream).limit(1).where(:age.gte => 35)
+      expect(yielded).to eq(0)
+      expect(qb.pluck(:name)).to eq(%w(Carol))
+      expect(yielded).to eq(3)
+    end
+  end
+
+  describe '#explain_tree' do
+    it 'does not consume records or call #first' do
+      enumerated = false
+      stream = Enumerator.new do |y|
+        enumerated = true
+        y << { 'name' => 'Alice' }
+      end
+
+      qb = described_class.new(stream).where(name: 'Alice')
+      tree = qb.explain_tree
+      expect(enumerated).to be false
+      expect(tree[:kind]).to eq('field')
+      expect(tree[:field]).to eq('name')
+      expect(qb.explain_str).to include('name')
+    end
   end
 
   describe '#pluck' do
@@ -353,6 +385,24 @@ RSpec.describe Mongory::QueryBuilder do
           ['Alice', 30],
           ['Bob', nil],
           ['Carol', 35]
+        ])
+      end
+    end
+
+    context 'when plucking string-keyed hashes and nested dot paths' do
+      let(:records) do
+        [
+          { 'name' => 'Alice', 'profile' => { 'city' => 'Taipei' }, 'tags' => %w(ruby go) },
+          { 'name' => 'Bob', 'profile' => { 'city' => 'Tokyo' }, 'tags' => %w(js) }
+        ]
+      end
+
+      let(:fields) { [:name, 'profile.city', 'tags.0'] }
+
+      it 'normalizes symbol/string keys and traverses dot paths' do
+        is_expected.to eq([
+          %w(Alice Taipei ruby),
+          %w(Bob Tokyo js)
         ])
       end
     end

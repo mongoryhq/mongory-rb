@@ -67,7 +67,7 @@ Mongory.configure do |mc|
       # You may register condition key converters here.
       # Example:
       # kc.register(MyKeyObject, :trans_to_string_key_pair)
-      # kc.register(MyEnumKey, ->(val) { { "my_enum" => val.to_s } })
+      # kc.register(MyEnumKey) { |val| { 'my_enum' => val.to_s } }
     end
 
     cc.value_converter.configure do |vc|

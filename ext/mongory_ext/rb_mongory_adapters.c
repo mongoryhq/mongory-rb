@@ -90,6 +90,21 @@ static char *rb_mongory_regex_stringify_adapter(mongory_memory_pool *pool, mongo
   if (!pool || !pattern || pattern->type != MONGORY_TYPE_REGEX || !pattern->data.regex) {
     return NULL;
   }
+  if (pattern->origin && RB_TYPE_P((VALUE)pattern->origin, T_STRING)) {
+    VALUE rb_origin = (VALUE)pattern->origin;
+    const char *raw = StringValueCStr(rb_origin);
+    size_t len = strlen(raw);
+    char *quoted = (char *)MG_ALLOC(pool, len + 3);
+    if (!quoted) {
+      return NULL;
+    }
+    quoted[0] = '"';
+    memcpy(quoted + 1, raw, len);
+    quoted[len + 1] = '"';
+    quoted[len + 2] = '\0';
+    RB_GC_GUARD(rb_origin);
+    return quoted;
+  }
   VALUE rb_re = (VALUE)pattern->data.regex;
   VALUE rb_str = rb_funcall(rb_re, rb_intern("inspect"), 0);
   const char *cstr = StringValueCStr(rb_str);
@@ -128,10 +143,7 @@ static mongory_matcher_custom_context *rb_mongory_custom_matcher_build(char *key
   owner->mark_list->push(owner->mark_list, matcher_value);
   RB_GC_GUARD(matcher);
 
-  VALUE class_name = rb_funcall(matcher_class, rb_intern("name"), 0);
-  const char *raw_name = (!NIL_P(class_name) && RB_TYPE_P(class_name, T_STRING)) ? StringValueCStr(class_name) : key;
-  char *copied_name = rb_mongory_pool_strdup(pool, raw_name);
-  RB_GC_GUARD(class_name);
+  char *copied_name = rb_mongory_pool_strdup(pool, key);
 
   mongory_matcher_custom_context *return_ctx = MG_ALLOC_PTR(pool, mongory_matcher_custom_context);
   if (return_ctx == NULL) {

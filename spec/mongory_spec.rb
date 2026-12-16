@@ -18,6 +18,24 @@ RSpec.describe Mongory do
       expect(described_class.build_matcher(name: 'Alice')).to be_an_instance_of(Mongory::Matcher)
       expect(records.mongory).to be_an_instance_of(Mongory::QueryBuilder)
     end
+
+    it 'forwards context, max_depth, and max_nodes and exposes .match? and ClassExtension' do
+      ctx = Mongory::Utils::Context.new
+      matcher = described_class.compile({ name: 'Alice' }, context: ctx, max_depth: 8, max_nodes: 32)
+      expect(matcher.context).to equal(ctx)
+      expect(described_class.match?({ age: { '$gte' => 18 } }, { age: 21 })).to be true
+      expect(described_class.match?({ age: { '$gte' => 18 } }, { age: 12 })).to be false
+      expect do
+        described_class.query(records, max_nodes: 1).where(name: 'Alice', age: 30)
+      end.to raise_error(Mongory::Error)
+      expect(Mongory::ClassExtension).to equal(Mongory::ClassExtention)
+    end
+
+    it 'converts DateTime via iso8601 in DataConverter' do
+      require 'date'
+      dt = DateTime.new(2026, 12, 16, 10, 30, 0)
+      expect(Mongory.data_converter.convert(dt)).to eq(dt.iso8601)
+    end
   end
 
   describe '.configure and internal constants' do

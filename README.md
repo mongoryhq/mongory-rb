@@ -92,24 +92,26 @@ query = records.mongory
   .any_of({ status: 'active' }, { :name.regex => /^J/ })
 
 query.explain                    # prints priority-sorted plan tree to STDOUT
+plan_text = query.explain_str    # formatted String (without writing to STDOUT)
 plan = query.explain_tree        # structured Hash (for logging / APIs / UIs)
 
-query.trace { |r| puts r['name'] } # prints per-record PASS/FAIL/SKIP trace
-trees = query.trace_tree           # Array<Hash> with :pass | :fail | :skip nodes
+query.trace { |r| puts r['name'] } # prints per-record trace
+trace_text = query.trace_str       # formatted String (without writing to STDOUT)
+trees = query.trace_tree           # Array<Hash> with "pass" | "fail" | "skip" status nodes
 ```
 
 ```text
-And: {"age"=>{"$gte"=>18}, "$or"=>[{"status"=>"active"}, {"name"=>{"$regex"=>/^J/}}]}
-├─ Field: "age" to match: {"$gte"=>18}
-│  └─ Gte: 18
-└─ Or: [{"status"=>"active"}, {"name"=>{"$regex"=>/^J/}}]
-   ├─ Field: "status" to match: "active"
-   │  └─ Eq: "active"
-   └─ Field: "name" to match: {"$regex"=>/^J/}
-      └─ Regex: /^J/
+And
+├─ Field("age")
+│  └─ $gte(18)
+└─ Or
+   ├─ Field("status")
+   │  └─ $eq("active")
+   └─ Field("name")
+      └─ $regex(/^J/)
 ```
 
-Single-record tracing is also available directly on matchers via `matcher.explain_tree` and `matcher.trace_tree(record)`.
+Single-record tracing is also available directly on matchers via `matcher.explain_str`, `matcher.explain_tree`, `matcher.trace_str(record)`, and `matcher.trace_tree(record)`.
 
 ## Operators & Query Builder
 
@@ -117,12 +119,12 @@ Single-record tracing is also available directly on matchers via `matcher.explai
 |---|---|---|
 | Comparison | `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` | Cross-type `Integer`/`Float` equality; implicit `$elemMatch` on arrays |
 | Inclusion | `$in`, `$nin` | Scalar membership or array intersection; O(1) hash lookup for `>= 16` items |
-| Logical | `$and`, `$or`, `$not` | Priority-sorted sibling evaluation with dynamic re-sorting |
+| Logical | `$and`, `$or`, `$nor`, `$not` | Priority-sorted sibling evaluation with dynamic re-sorting |
 | Array | `$elemMatch`, `$every`, `$size` | `$every` requires non-empty array; `$size` accepts integer or nested matcher |
 | Existence | `$exists`, `$present` | `$present` checks non-nil and non-empty (`String`, `Array`, `Hash`) |
 | Regex | `$regex` (`$options`: `i`, `m`, `s`) | Accepts `Regexp` or pattern string with optional `$options` |
 
-Query builder methods: `where`, `any_of`, `or`, `and`, `not`, `in` / `nin`, `limit`, `pluck`, `with_context`.
+Query builder methods: `where`, `any_of`, `or`, `nor`, `and`, `not`, `in` / `nin`, `limit`, `pluck`, `with_context`.
 
 > **Differences from MongoDB:** Mongory is MongoDB-style, not MongoDB-compatible. A nested object condition matches a subset of fields (use `$eq` for an exact document), several comparisons on one array field must hold for the same element, and negative indexes count from the end of an array. `$every`, `$present`, field-level `$and`/`$or`/`$nor`, and `$size` with operators are Mongory extensions. Full list with examples: [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md). Unknown `$` operators raise `Mongory::TypeError`.
 

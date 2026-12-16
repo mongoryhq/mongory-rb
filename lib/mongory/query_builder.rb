@@ -29,9 +29,12 @@ module Mongory
     # Initializes a new query builder with the given record set.
     #
     # @param records [Enumerable] the collection to query against
-    def initialize(records, context: Utils::Context.new)
+    def initialize(records, context: Utils::Context.new, max_depth: nil, max_nodes: nil)
       @records = records
       @context = context
+      @max_depth = max_depth
+      @max_nodes = max_nodes
+      @limit = nil
       set_matcher
     end
 
@@ -42,10 +45,16 @@ module Mongory
     # @return [void] if block given
     def each
       return to_enum(:each) unless block_given?
+      return if @limit && @limit <= 0
 
+      yielded = 0
       @records.each do |record|
         @context.current_record = record
-        yield record if @matcher.match?(record)
+        next unless @matcher.match?(record)
+
+        yield record
+        yielded += 1
+        break if @limit && yielded >= @limit
       end
     end
 
@@ -56,13 +65,27 @@ module Mongory
     # @return [Array<Hash>] structured trace tree per evaluated record
     def trace_tree
       trees = []
+      yielded = 0
       @records.each do |record|
+        break if @limit && yielded >= @limit
+
         @context.current_record = record
         tree = @matcher.trace_tree(record)
         trees << tree if tree
-        yield record if block_given? && tree && tree[:result] == :pass
+        next unless tree && tree[:status] == 'pass'
+
+        yield record if block_given?
+        yielded += 1
       end
       trees
+    end
+
+    # Returns formatted trace strings for evaluated records without writing to STDOUT.
+    #
+    # @param colorful [Boolean] whether to colorize status labels
+    # @return [String]
+    def trace_str(colorful: true)
+      trace_tree.map { |tree| Utils::TreeRenderer.format_trace(tree, colorful: colorful) }.join("\n")
     end
 
     # Prints each record's trace tree to STDOUT and yields matching records.
@@ -73,11 +96,17 @@ module Mongory
     def trace
       return to_enum(:trace) unless block_given?
 
+      yielded = 0
       @records.each do |record|
+        break if @limit && yielded >= @limit
+
         @context.current_record = record
         tree = @matcher.trace_tree(record)
-        Utils::TreeRenderer.print_trace(tree) if tree
-        yield record if tree && tree[:result] == :pass
+        puts Utils::TreeRenderer.format_trace(tree) if tree
+        next unless tree && tree[:status] == 'pass'
+
+        yield record
+        yielded += 1
       end
     end
 
@@ -162,13 +191,13 @@ module Mongory
       self.and(wrap_values_with_key(condition, '$nin'))
     end
 
-    # Limits the number of records returned by the query.
+    # Limits the number of matching records yielded by the query lazily.
     #
     # @param count [Integer] the maximum number of records to return
     # @return [QueryBuilder] a new builder instance
     def limit(count)
       dup_instance_exec do
-        @records = take(count)
+        @limit = count
       end
     end
 
@@ -180,10 +209,10 @@ module Mongory
     # @return [Array<Array<Object>>] array of field value arrays if multiple fields given
     def pluck(field, *fields)
       if fields.empty?
-        map { |record| record[field] }
+        map { |record| extract_field(record, field) }
       else
         fields.unshift(field)
-        map { |record| fields.map { |key| record[key] } }
+        map { |record| fields.map { |key| extract_field(record, key) } }
       end
     end
 
@@ -209,12 +238,18 @@ module Mongory
       end
     end
 
-    # Returns the internal matcher tree structure as a structured Hash.
+    # Returns the internal matcher tree structure as a structured Hash without touching records.
     #
     # @return [Hash] structured matcher tree
     def explain_tree
-      @matcher.match?(@records.first)
       @matcher.explain_tree
+    end
+
+    # Returns the formatted execution plan string without writing to STDOUT.
+    #
+    # @return [String]
+    def explain_str
+      @matcher.explain_str
     end
 
     # Prints the internal matcher tree structure for the current query.
@@ -223,7 +258,7 @@ module Mongory
     #
     # @return [void]
     def explain
-      Utils::TreeRenderer.print_explain(explain_tree)
+      puts explain_str
     end
 
     private
@@ -245,7 +280,7 @@ module Mongory
     # @param condition [Hash] the condition to build the matcher from
     # @return [void]
     def set_matcher(condition = {})
-      @matcher = Matcher.new(condition, context: @context)
+      @matcher = Matcher.new(condition, context: @context, max_depth: @max_depth, max_nodes: @max_nodes)
     end
 
     # @private
@@ -271,6 +306,41 @@ module Mongory
       condition.transform_values do |sub_condition|
         { key => sub_condition }
       end
+    end
+
+    def extract_field(record, field)
+      if record.is_a?(Hash)
+        return record[field] if record.key?(field)
+
+        alt_key = field.is_a?(Symbol) ? field.to_s : field.to_sym
+        return record[alt_key] if record.key?(alt_key)
+
+        path = field.to_s
+        return extract_nested_field(record, path.split('.')) if path.include?('.')
+
+        return nil
+      end
+
+      record[field]
+    end
+
+    def extract_nested_field(current, segments)
+      segments.each do |segment|
+        current = step_nested_field(current, segment)
+        return nil if current.nil?
+      end
+      current
+    end
+
+    def step_nested_field(current, segment)
+      if current.is_a?(Hash)
+        return current[segment] if current.key?(segment)
+        return current[segment.to_sym] if current.key?(segment.to_sym)
+      elsif current.is_a?(Array) && /\A-?\d+\z/.match?(segment)
+        return current[segment.to_i]
+      end
+
+      nil
     end
   end
 end
