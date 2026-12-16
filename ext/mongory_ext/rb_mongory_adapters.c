@@ -113,7 +113,7 @@ static char *rb_mongory_regex_stringify_adapter(mongory_memory_pool *pool, mongo
   return copy;
 }
 
-static mongory_matcher_custom_context *rb_mongory_custom_matcher_build(char *key, mongory_value *condition, void *ctx) {
+static mongory_matcher_custom_context *rb_mongory_custom_matcher_build(const char *key, mongory_value *condition, void *ctx) {
   mongory_memory_pool *pool = condition->pool;
   rb_mongory_memory_pool_t *rb_pool = (rb_mongory_memory_pool_t *)pool;
   rb_mongory_matcher_t *owner = rb_pool->owner;
@@ -168,7 +168,7 @@ static bool rb_mongory_custom_matcher_match(void *ruby_matcher, mongory_value *v
   return RTEST(match_result);
 }
 
-static bool rb_mongory_custom_matcher_lookup(char *key, void *extern_ctx) {
+static bool rb_mongory_custom_matcher_lookup(const char *key, void *extern_ctx) {
   (void)extern_ctx;
   VALUE matcher_class = rb_funcall(rb_mongory_m_matchers, rb_intern("lookup"), 1, rb_str_new_cstr(key));
   return RTEST(matcher_class);

@@ -332,7 +332,7 @@ static VALUE rb_mongory_matcher_match(VALUE self, VALUE data) {
 
 static VALUE rb_mongory_value_to_rb(mongory_value *val);
 
-static bool rb_mongory_table_entry_to_rb_hash(char *key, mongory_value *val, void *acc) {
+static bool rb_mongory_table_entry_to_rb_hash(const char *key, mongory_value *val, void *acc) {
   VALUE hash = (VALUE)acc;
   VALUE rb_key = rb_utf8_str_new_cstr(key ? key : "");
   VALUE rb_val = rb_mongory_value_to_rb(val);

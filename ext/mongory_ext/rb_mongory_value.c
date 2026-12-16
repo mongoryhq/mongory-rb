@@ -217,7 +217,7 @@ mongory_value *rb_to_mongory_value_deep(mongory_memory_pool *pool, VALUE rb_valu
   return rb_to_mongory_value_deep_rec(pool, rb_value, false);
 }
 
-static mongory_value *rb_mongory_table_get(mongory_table *self, char *key) {
+static mongory_value *rb_mongory_table_get(mongory_table *self, const char *key) {
   rb_mongory_table_t *table = (rb_mongory_table_t *)self;
   VALUE rb_hash = table->rb_hash;
   VALUE rb_value = Qundef;
@@ -256,7 +256,7 @@ static int rb_mongory_table_each_cb(VALUE key, VALUE val, VALUE arg) {
     key_cstr = StringValueCStr(key_str);
   }
   mongory_value *mg_val = rb_to_mongory_value_shallow(ctx->pool, val);
-  bool cont = mg_val && ctx->callback((char *)key_cstr, mg_val, ctx->acc);
+  bool cont = mg_val && ctx->callback(key_cstr, mg_val, ctx->acc);
   RB_GC_GUARD(key_str);
   if (!cont) {
     ctx->completed = false;

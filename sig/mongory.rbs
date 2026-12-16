@@ -1,4 +1,188 @@
 module Mongory
   VERSION: String
-  # See the writing guide of rbs: https://github.com/ruby/rbs#guides
+
+  type condition = Hash[untyped, untyped]
+  type tree_node = Hash[Symbol, untyped]
+
+  class Error < StandardError
+  end
+
+  class TypeError < Error
+  end
+
+  def self.configure: () { (singleton(Mongory)) -> void } -> singleton(Mongory)
+  def self.freeze: () -> singleton(Mongory)
+  def self.data_converter: () -> Converters::DataConverter
+  def self.condition_converter: () -> Converters::ConditionConverter
+
+  def self.query: [Elem] (
+    Enumerable[Elem] records,
+    ?context: Utils::Context,
+    ?max_depth: Integer?,
+    ?max_nodes: Integer?
+  ) -> QueryBuilder[Elem]
+  alias self.build_query self.query
+
+  def self.compile: (
+    condition condition,
+    ?context: Utils::Context,
+    ?max_depth: Integer?,
+    ?max_nodes: Integer?
+  ) -> Matcher
+                  | (**untyped condition) -> Matcher
+  alias self.build_matcher self.compile
+
+  def self.match?: (
+    condition condition,
+    untyped record,
+    ?context: Utils::Context,
+    ?max_depth: Integer?,
+    ?max_nodes: Integer?
+  ) -> bool
+
+  def self.register: (Module klass) -> void
+  def self.enable_symbol_snippets!: () -> void
+
+  module ClassExtension
+    def mongory: () -> QueryBuilder[untyped]
+  end
+
+  class Matcher
+    def initialize: (
+      condition condition,
+      ?context: Utils::Context,
+      ?max_depth: Integer?,
+      ?max_nodes: Integer?
+    ) -> void
+                  | (**untyped condition) -> void
+
+    def match?: (untyped record) -> bool
+    def condition: () -> Hash[String, untyped]
+    def context: () -> Utils::Context
+
+    def explain_tree: () -> tree_node
+    def explain_str: () -> String
+    def explain: () -> void
+
+    def trace_tree: (untyped record) -> tree_node
+    def trace_str: (untyped record, ?colorful: bool) -> String
+    def trace: (untyped record) -> bool
+
+    def to_proc: () -> ^(untyped) -> bool
+  end
+
+  class QueryBuilder[Elem]
+    include Enumerable[Elem]
+
+    def initialize: (
+      Enumerable[Elem] records,
+      ?context: Utils::Context,
+      ?max_depth: Integer?,
+      ?max_nodes: Integer?
+    ) -> void
+
+    def each: () { (Elem) -> void } -> void
+            | () -> Enumerator[Elem, void]
+
+    def trace_tree: () -> Array[tree_node]
+                  | () { (Elem) -> void } -> Array[tree_node]
+    def trace_str: (?colorful: bool) -> String
+    def trace: () { (Elem) -> void } -> void
+             | () -> Enumerator[Elem, void]
+
+    def where: (condition condition) -> QueryBuilder[Elem]
+    def not: (condition condition) -> QueryBuilder[Elem]
+    def and: (*condition conditions) -> QueryBuilder[Elem]
+    def or: (*condition conditions) -> QueryBuilder[Elem]
+    def any_of: (*condition conditions) -> QueryBuilder[Elem]
+    def nor: (*condition conditions) -> QueryBuilder[Elem]
+    def in: (condition condition) -> QueryBuilder[Elem]
+    def nin: (condition condition) -> QueryBuilder[Elem]
+    def limit: (Integer count) -> QueryBuilder[Elem]
+    def pluck: (Symbol | String field) -> Array[untyped]
+             | (Symbol | String field, *(Symbol | String) fields) -> Array[Array[untyped]]
+    def raw_condition: () -> Hash[String, untyped]
+    def with_context: (?Hash[untyped, untyped] addon_context) -> QueryBuilder[Elem]
+
+    def explain_tree: () -> tree_node
+    def explain_str: () -> String
+    def explain: () -> void
+  end
+
+  class QueryOperator
+    def initialize: (String name, String operator) -> void
+    def __expr_part__: (untyped other, *untyped) -> Hash[String, Hash[String, untyped]]
+  end
+
+  module Matchers
+    BUILTIN_OPERATORS: Hash[Symbol, String]
+
+    def self.register: (Symbol method_sym, String operator, Class klass) -> void
+    def self.enable_symbol_snippets!: () -> void
+    def self.lookup: (String operator) -> Class?
+    def self.builtin?: (String operator) -> bool
+    def self.operators: () -> Array[String]
+    def self.freeze: () -> singleton(Matchers)
+
+    class AbstractMatcher
+      def self.build: (untyped condition, ?context: Utils::Context) -> instance
+
+      attr_reader condition: untyped
+      attr_reader context: Utils::Context
+
+      def initialize: (untyped condition, ?context: Utils::Context) -> void
+      def match?: (untyped record) -> bool
+      def match: (untyped record) -> boolish
+      def check_validity!: () -> void
+    end
+  end
+
+  module Converters
+    class AbstractConverter
+      def self.instance: () -> instance
+
+      def convert: (untyped target, ?untyped other) -> untyped
+      def fallback: (untyped target, untyped other) -> untyped
+      def configure: () { (self) -> void } -> void
+      def freeze: () -> self
+      def register: (Module klass, ?Symbol? converter) ?{ (*untyped) -> untyped } -> void
+    end
+
+    class DataConverter < AbstractConverter
+      def convert: (untyped target) -> untyped
+    end
+
+    class KeyConverter < AbstractConverter
+      def convert: (untyped target, untyped other) -> Hash[untyped, untyped]
+      def convert_string_key: (String key, untyped value) -> Hash[String, untyped]
+    end
+
+    class ValueConverter < AbstractConverter
+      def convert: (untyped target) -> untyped
+      def condition_converter: () -> ConditionConverter
+    end
+
+    class ConditionConverter < AbstractConverter
+      def convert: (condition condition) -> Hash[String, untyped]
+      def key_converter: () -> KeyConverter
+      def value_converter: () -> ValueConverter
+    end
+  end
+
+  module Utils
+    class Context
+      attr_accessor config: Hash[untyped, untyped]
+      attr_accessor current_record: untyped
+
+      def initialize: (?Hash[untyped, untyped] config) -> void
+      def dup: () -> Context
+    end
+
+    module TreeRenderer
+      def self.format_explain: (tree_node node) -> String
+      def self.print_explain: (tree_node node) -> void
+      def self.format_trace: (tree_node node, ?colorful: bool) -> String
+      def self.print_trace: (tree_node node, ?colorful: bool) -> void
+    end
+  end
 end
