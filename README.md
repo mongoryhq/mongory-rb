@@ -60,8 +60,12 @@ records.mongory.where(rule).pluck('name')
 # => ["Jack", "Bob"]
 
 # 3. Compile once as a reusable, thread-safe Matcher (ideal for constants)
-ADULT_RULE = Mongory.compile(:age.gte => 18, :active => true)
+ADULT_RULE = Mongory.compile({ :age.gte => 18, :active => true }, max_depth: 32, max_nodes: 1024)
 ADULT_RULE.match?(records.first)
+# => true
+
+# 4. One-shot matching without storing a Matcher
+Mongory.match?({ 'age' => { '$gte' => 18 } }, records.first)
 # => true
 ```
 
@@ -124,7 +128,7 @@ Single-record tracing is also available directly on matchers via `matcher.explai
 | Existence | `$exists`, `$present` | `$present` checks non-nil and non-empty (`String`, `Array`, `Hash`) |
 | Regex | `$regex` (`$options`: `i`, `m`, `s`) | Accepts `Regexp` or pattern string with optional `$options` |
 
-Query builder methods: `where`, `any_of`, `or`, `nor`, `and`, `not`, `in` / `nin`, `limit`, `pluck`, `with_context`.
+Query builder methods: `where`, `any_of`, `or`, `nor`, `and`, `not`, `in` / `nin`, `limit` (lazy), `pluck` (supports symbol/string keys and dot paths), `with_context`.
 
 > **Differences from MongoDB:** Mongory is MongoDB-style, not MongoDB-compatible. A nested object condition matches a subset of fields (use `$eq` for an exact document), several comparisons on one array field must hold for the same element, and negative indexes count from the end of an array. `$every`, `$present`, field-level `$and`/`$or`/`$nor`, and `$size` with operators are Mongory extensions. Full list with examples: [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md). Unknown `$` operators raise `Mongory::TypeError`.
 
@@ -153,6 +157,7 @@ Mongory::Matchers.register(:class_in, '$classIn', ClassInMatcher)
 
 ## Guides & Further Reading
 
+- [API Guide](docs/api.md) — `Mongory.compile`/`query`/`match?`, `Matcher`, lazy `QueryBuilder`, `explain_str`/`trace_str`, unified tree schema, and `max_depth:`/`max_nodes:`
 - [Performance & Benchmarks](docs/performance.md)
 - [Handling Dots in Field Names](docs/field_names.md)
 - [Advanced Usage & Converters](docs/advanced_usage.md)
@@ -161,7 +166,7 @@ Mongory::Matchers.register(:class_in, '$classIn', ClassInMatcher)
 
 ## Security & Untrusted Input
 
-- **Engine protections**: Pure in-memory C99 evaluation (no SQL, no `$where`/`eval`), arena memory pool chunk limits, and compile-time depth/node budgets (`MaxDepth = 64`, `MaxNodes = 4096`).
+- **Engine protections**: Pure in-memory C99 evaluation (no SQL, no `$where`/`eval`), arena memory pool chunk limits, and per-compile depth/node budgets (`max_depth:` default `64`, `max_nodes:` default `4096`).
 - **Application responsibility**: When accepting query conditions from untrusted users, validate expected scalar types (to prevent operator injection such as `{"$ne" => nil}`), allowlist queryable fields, and configure `Regexp.timeout` (Ruby 3.2+) or restrict untrusted `$regex` patterns.
 
 ## Contributing & License
