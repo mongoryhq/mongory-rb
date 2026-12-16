@@ -24,7 +24,7 @@ To add `#mongory` directly onto collection classes (for example `Array` or `Acti
 
 ```ruby
 Mongory.register(Array)
-# Or include Mongory::ClassExtension directly (`Mongory::ClassExtention` is kept as an alias)
+# Or include Mongory::ClassExtension directly
 ```
 
 ## `Mongory::Matcher`

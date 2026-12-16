@@ -20,7 +20,7 @@ Custom Ruby matchers subclassing `Mongory::Matchers::AbstractMatcher`, `Mongory:
 - **Unified `explain_tree` / `trace_tree` schema**: Nodes now use `snake_case` Symbol keys matching `mongory-spec` (`:kind`, `:label`, `:priority`, `:status => 'pass' | 'fail' | 'skip'`, `:value`, `:children`) instead of the legacy `:name` / `:condition` / `:result => :pass` keys.
 - **String formatters**: Use `#explain_str` and `#trace_str` (on both `Matcher` and `QueryBuilder`) to capture formatted strings without writing to `STDOUT`. `#explain` and `#trace` continue to print to `STDOUT`.
 - **Lazy `#limit` & pure `#explain_tree`**: `QueryBuilder#limit` now applies lazily during iteration instead of eagerly calling `take(count)`, and `QueryBuilder#explain_tree` no longer touches `@records.first`.
-- **Constant spelling**: `Mongory::ClassExtention` was renamed to `Mongory::ClassExtension` (`ClassExtention` remains defined as a backward-compatible alias).
+- **Constant spelling**: `Mongory::ClassExtention` was renamed to `Mongory::ClassExtension`.
 
 ---
 

@@ -28,7 +28,8 @@ RSpec.describe Mongory do
       expect do
         described_class.query(records, max_nodes: 1).where(name: 'Alice', age: 30)
       end.to raise_error(Mongory::Error)
-      expect(Mongory::ClassExtension).to equal(Mongory::ClassExtention)
+      expect(Mongory.const_defined?(:ClassExtension)).to be true
+      expect(Mongory.const_defined?(:ClassExtention)).to be false
     end
 
     it 'converts DateTime via iso8601 in DataConverter' do

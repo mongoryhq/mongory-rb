@@ -145,9 +145,6 @@ module Mongory
       Mongory.build_query(self)
     end
   end
-
-  # Backward-compatible alias for the original misspelled constant name.
-  ClassExtention = ClassExtension
 end
 
 abi = RUBY_VERSION.split('.').first(2).join('.')
