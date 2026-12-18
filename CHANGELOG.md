@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.3.0] - 2026-12-18
+
+### Added
+- **Unified `explain_tree` / `trace_tree` schema** aligned with `mongory-spec` and other Mongory engines, plus string formatters (`explain_str`, `trace_str`).
+- **Lazy `limit`** on `QueryBuilder` and **per-compile options** (`max_depth:`, `max_nodes:`) wired through `mongory-core`.
+- **Complete RBS type definitions** in `sig/mongory.rbs` and API reference in `docs/api.md`.
+
+### Changed
+- **Synced `ext/mongory_ext/mongory-core` submodule to `v0.6.0`** (per-compile options, unified tree schema, `const char *` header signatures).
+
+### Removed
+- Removed the misspelled `ClassExtention` alias (use `ClassExtension`).
+
 ## [2.2.1] - 2026-12-12
 
 ### Performance & Memory
